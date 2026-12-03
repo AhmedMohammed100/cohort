@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "Cohort Hub",
+    "slug": "cohort-hub",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Cohort Hub checks that you are near your lecture room when you choose to mark attendance."
+      }
+    },
+    "android": {
+      "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]
+    },
+    "plugins": [
+      ["expo-location", { "locationWhenInUsePermission": "Allow Cohort Hub to check that you are near your lecture room when you mark attendance." }]
+    ]
+  }
+}
