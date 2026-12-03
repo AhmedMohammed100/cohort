@@ -202,6 +202,11 @@ export default function App() {
         if (codeInput.trim()) {
           const joined = await supabase.rpc('join_cohort', { p_invite_code: codeInput.trim(), p_display_name: nameInput.trim() });
           if (joined.error) throw joined.error;
+          const membership = await supabase.from('cohort_members').select('role').eq('user_id', data.user.id).limit(1);
+          if (membership.error) throw membership.error;
+          if (!membership.data.length) throw new Error('Enter the invite code shared by your class admin.');
+          setRole(membership.data[0].role as typeof role);
+          setMemberVerified(true);
         } else {
           const membership = await supabase.from('cohort_members').select('cohort_id,role').eq('user_id', data.user.id).limit(1);
           if (membership.error) throw membership.error;
