@@ -4,15 +4,14 @@ A mobile-first Expo / React Native app for the Diploma in Information Technology
 
 ## Run locally on Windows
 
-Open PowerShell and run these commands from the project folder:
+The dependencies are already installed in the `cohort` folder. From PowerShell, run:
 
 ```powershell
 cd "$env:USERPROFILE\OneDrive\Desktop\cohort"
-pnpm install
-pnpm start -- --clear
+node .\node_modules\expo\bin\cli start --clear
 ```
 
-If your terminal is already in the Desktop parent folder, use `cd cohort` first. The app scripts call the Expo CLI inside this project directly, so they do not depend on an Expo install or pnpm store under the parent Desktop folder.
+This launches the Expo CLI bundled in this project directly, without requiring `pnpm` or `npm` on your PATH. If you clone the repository into a clean folder, install dependencies first with `pnpm install` or `npm install`.
 
 Scan the QR code with Expo Go. SQLite and the glass navigation blur are supported in Expo Go. Keep `.env` on your machine; it is ignored by Git.
 
@@ -22,7 +21,7 @@ Scan the QR code with Expo Go. SQLite and the glass navigation blur are supporte
 2. In Supabase **SQL Editor**, run [supabase/migrations/0001_initial.sql](supabase/migrations/0001_initial.sql).
 3. In the inserted `public.cohorts` row, change `CHANGE_THIS_INVITE_CODE` to a private code for your class. Share it directly with classmates.
 4. Copy [.env.example](.env.example) to `.env`. Fill in the project URL and the project's publishable key. Never put a service-role key in the mobile app.
-5. Restart Expo with `pnpm start -- --clear`.
+5. Restart Expo with `node .\node_modules\expo\bin\cli start --clear`.
 
 The app uses Supabase Auth email/password sign-up and sign-in. New accounts need the class invite code. If email confirmation is enabled in Supabase, confirm your email first, then sign in with that code. Accounts must belong to the cohort before the app opens. To appoint an administrator, update that member's `cohort_members.role` to `Cohort admin` in Supabase SQL Editor (look up the account UUID in **Authentication → Users**). Admins can then configure room coordinates.
 
