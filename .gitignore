@@ -2,8 +2,12 @@ node_modules/
 .expo/
 dist/
 web-build/
-coverage/
-*.log
 .env
 .env.*
 !.env.example
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
