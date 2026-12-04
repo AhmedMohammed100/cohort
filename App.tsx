@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Modal, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Linking, Modal, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppState } from 'react-native';
 import * as Network from 'expo-network';
 import { BlurTargetView, BlurView } from 'expo-blur';
@@ -8,12 +8,15 @@ import { supabase, isSupabaseConfigured } from './src/lib/supabase';
 import { openLocalDb, readSnapshot, writeSnapshot } from './src/lib/localDb';
 import { syncSnapshots } from './src/lib/sync';
 import * as Location from 'expo-location';
+import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
 
 type Tab = 'schedule' | 'attendance' | 'tasks' | 'notes' | 'hub';
 type Slot = { id: string; day: number; start: string; end: string; course: string; title: string; room: string; lecturer: string; status: 'On time' | 'Venue changed' | 'Cancelled'; lat?: number; lon?: number; radiusM: number };
 type Assignment = { id: string; course: string; title: string; due: string; format: string; done: boolean };
-type Note = { id: string; course: string; week: number; title: string; format: string; by: string; verified: boolean; saved: boolean };
-type Message = { id: string; by: string; role: string; body: string; time: string };
+type Note = { id: string; course_key: string; title: string; file_name: string; storage_path: string; mime_type: string; file_size: number; uploaded_by: string; uploaded_by_name: string; verified: boolean; created_at: string };
+type Message = { id: string; user_id: string; channel: string; body: string; created_at: string; cohort_members?: { display_name: string; role: string } | null };
+type Member = { user_id: string; display_name: string; role: 'Student' | 'Course rep' | 'Cohort admin' };
 const C = { DIT111: 'Principles of Economics', DIT103: 'Communication Skills', ICT: 'Fundamentals of ICT', PROGRAMMING: 'Principles of Programming', DIT107: 'ICT System Support', DIT101: 'Introduction to Pure Mathematics' };
 const initialSlots: Slot[] = [
   { id: 'dit111', day: 2, start: '13:00', end: '15:00', course: 'DIT 111', title: 'Principles of Economics', room: 'Great Hall', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
@@ -24,10 +27,9 @@ const initialSlots: Slot[] = [
   { id: 'dit101', day: 5, start: '13:00', end: '15:00', course: 'DIT 101', title: 'Introduction to Pure Mathematics', room: 'Great Hall', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
 ];
 const initialAssignments: Assignment[] = [];
-const initialNotes: Note[] = [];
-const initialMessages: Record<string, Message[]> = { announcements: [], ...Object.fromEntries(Object.keys(C).map(key => [key, []])) };
 const tabs: { key: Tab; label: string; icon: string }[] = [{ key: 'schedule', label: 'Today', icon: '▦' }, { key: 'attendance', label: 'Attend', icon: '◉' }, { key: 'tasks', label: 'Tasks', icon: '☑' }, { key: 'notes', label: 'Notes', icon: '▤' }, { key: 'hub', label: 'Hub', icon: '☷' }];
 const dayName = (n: number) => ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][n];
+const dateForWeekday = (weekday: number) => { const today = new Date(); const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate()); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + weekday - 1); return monday; };
 const mins = (s: string) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
 function distanceMeters(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) { const R = 6371000, rad = (v: number) => v * Math.PI / 180; const dLat = rad(b.latitude - a.latitude), dLon = rad(b.longitude - a.longitude); const x = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(dLon / 2) ** 2; return 2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x)); }
 
@@ -38,6 +40,7 @@ export default function App() {
   const [sessionUserId, setSessionUserId] = useState('');
   const [authReady, setAuthReady] = useState(false);
   const [memberVerified, setMemberVerified] = useState(false);
+  const [cohortId, setCohortId] = useState('');
   const [cacheReady, setCacheReady] = useState(false);
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
@@ -49,8 +52,13 @@ export default function App() {
   const [codeInput, setCodeInput] = useState('');
   const [slots, setSlots] = useState(initialSlots);
   const [assignments, setAssignments] = useState(initialAssignments);
-  const [notes, setNotes] = useState(initialNotes);
-  const [messages, setMessages] = useState(initialMessages);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [activeCourse, setActiveCourse] = useState<string | null>(null);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [notesBusy, setNotesBusy] = useState(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
   const [channel, setChannel] = useState('announcements');
   const [draft, setDraft] = useState('');
   const [selectedDay, setSelectedDay] = useState(new Date().getDay());
@@ -66,19 +74,19 @@ export default function App() {
     openLocalDb().then(async () => {
       if (!supabase) { if (active) setAuthReady(true); return; }
       const { data: { session } } = await supabase.auth.getSession();
-      if (active) { setSessionUserId(session?.user.id || ''); setUser(session?.user.user_metadata?.display_name || session?.user.email || ''); if (session?.user.id && supabase) { const membership = await supabase.from('cohort_members').select('role').eq('user_id', session.user.id).limit(1); const cached = membership.error ? await readSnapshot(session.user.id) : null; setMemberVerified(Boolean(membership.data?.length || cached)); if (membership.data?.[0]?.role) setRole(membership.data[0].role as typeof role); } else setMemberVerified(false); setAuthReady(true); }
+      if (active) { setSessionUserId(session?.user.id || ''); setUser(session?.user.user_metadata?.display_name || session?.user.email || ''); if (session?.user.id && supabase) { const membership = await supabase.from('cohort_members').select('cohort_id,role').eq('user_id', session.user.id).limit(1); const cached = membership.error ? await readSnapshot(session.user.id) : null; setMemberVerified(Boolean(membership.data?.length || cached)); if (membership.data?.[0]) { setCohortId(membership.data[0].cohort_id); setRole(membership.data[0].role as typeof role); } } else { setMemberVerified(false); setCohortId(''); } setAuthReady(true); }
     }).catch(() => { if (active) setAuthReady(true); });
     const listener = supabase?.auth.onAuthStateChange((_event, session) => {
       setSessionUserId(session?.user.id || '');
       setUser(session?.user.user_metadata?.display_name || session?.user.email || '');
-      if (session?.user.id && supabase) { setMemberVerified(false); void supabase.from('cohort_members').select('role').eq('user_id', session.user.id).limit(1).then(async ({ data, error }) => { const cached = error ? await readSnapshot(session.user.id) : null; setMemberVerified(Boolean(data?.length || cached)); if (data?.[0]?.role) setRole(data[0].role as typeof role); }); } else { setMemberVerified(false); setRole('Student'); }
+      if (session?.user.id && supabase) { setMemberVerified(false); setCohortId(''); void supabase.from('cohort_members').select('cohort_id,role').eq('user_id', session.user.id).limit(1).then(async ({ data, error }) => { const cached = error ? await readSnapshot(session.user.id) : null; setMemberVerified(Boolean(data?.length || cached)); if (data?.[0]) { setCohortId(data[0].cohort_id); setRole(data[0].role as typeof role); } }); } else { setMemberVerified(false); setCohortId(''); setRole('Student'); setMessages([]); setNotes([]); }
     });
     return () => { active = false; listener?.data.subscription.unsubscribe(); };
   }, []);
 
   const applySnapshot = (d: Record<string, any>) => {
-    setRole('Student'); setSlots(d.slots || initialSlots); setAssignments(d.assignments || initialAssignments);
-    setNotes(d.notes || initialNotes); setMessages(d.messages || initialMessages); setCheckin(d.checkin || {});
+    setSlots(d.slots || initialSlots); setAssignments(d.assignments || initialAssignments);
+    setCheckin(d.checkin || {});
   };
   useEffect(() => {
     let active = true;
@@ -100,9 +108,9 @@ export default function App() {
 
   useEffect(() => {
     if (!sessionUserId || !memberVerified || !cacheReady) return;
-    const snapshot = { slots, assignments, notes, messages, checkin };
+    const snapshot = { slots, assignments, checkin };
     void (async () => { await writeSnapshot(sessionUserId, snapshot); const result = await syncSnapshots(sessionUserId); setSyncStatus(result.message); })().catch(() => setSyncStatus('Saved locally; sync will retry'));
-  }, [sessionUserId, memberVerified, cacheReady, slots, assignments, notes, messages, checkin]);
+  }, [sessionUserId, memberVerified, cacheReady, slots, assignments, checkin]);
 
   useEffect(() => {
     if (!sessionUserId || !cacheReady) return;
@@ -116,6 +124,21 @@ export default function App() {
     const appState = AppState.addEventListener('change', state => { if (state === 'active') void runSync(); });
     return () => { subscription.remove(); appState.remove(); };
   }, [sessionUserId, memberVerified, cacheReady]);
+
+  useEffect(() => {
+    if (!sessionUserId || !memberVerified || !cohortId || !supabase) return;
+    let live = supabase.channel('cohort-access-' + cohortId)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'cohort_members', filter: 'cohort_id=eq.' + cohortId }, () => { void refreshMembers(); });
+    if (tab === 'hub') {
+      void refreshMessages();
+      void refreshMembers();
+      live = live.on('postgres_changes', { event: '*', schema: 'public', table: 'cohort_messages', filter: 'cohort_id=eq.' + cohortId }, () => { void refreshMessages(); });
+    } else if (tab === 'notes') {
+      void refreshNotes();
+    }
+    live.subscribe();
+    return () => { if (supabase) void supabase.removeChannel(live); };
+  }, [sessionUserId, memberVerified, cohortId, tab, channel]);
 
   const todays = useMemo(() => slots.filter(s => s.day === selectedDay && s.status !== 'Cancelled').sort((a, b) => mins(a.start) - mins(b.start)), [slots, selectedDay]);
   const next = useMemo(() => { const now = new Date(), t = now.getHours() * 60 + now.getMinutes(); return slots.filter(s => s.status !== 'Cancelled' && (s.day > now.getDay() || (s.day === now.getDay() && mins(s.end) > t))).sort((a, b) => ((a.day - now.getDay() + 7) % 7) * 1440 + mins(a.start) - (((b.day - now.getDay() + 7) % 7) * 1440 + mins(b.start)))[0]; }, [slots]);
@@ -144,12 +167,112 @@ export default function App() {
   const card = (children: React.ReactNode, style?: object) => <View style={[styles.card, style]}>{children}</View>;
   const pill = (label: string, color: 'green' | 'amber' | 'red' | 'blue' = 'blue') => <Text style={[styles.pill, color === 'green' ? styles.pillGreen : color === 'amber' ? styles.pillAmber : color === 'red' ? styles.pillRed : styles.pillBlue]}>{label}</Text>;
   const section = (title: string, trailing?: React.ReactNode) => <View style={styles.sectionHead}><Text style={styles.sectionTitle}>{title}</Text>{trailing}</View>;
+  const refreshMessages = async () => {
+    if (!supabase || !cohortId) return;
+    setChatBusy(true);
+    const { data, error } = await supabase.from('cohort_messages').select('*,cohort_members(display_name,role)').eq('cohort_id', cohortId).eq('channel', channel).order('created_at', { ascending: false }).limit(100);
+    if (error) Alert.alert('Could not load chat', error.message);
+    else setMessages(((data || []) as Message[]).reverse());
+    setChatBusy(false);
+  };
+
+  const refreshNotes = async () => {
+    if (!supabase || !cohortId) return;
+    setNotesBusy(true);
+    const { data, error } = await supabase.from('course_notes').select('*').eq('cohort_id', cohortId).order('created_at', { ascending: false });
+    if (error) Alert.alert('Could not load notes', error.message);
+    else setNotes((data || []) as Note[]);
+    setNotesBusy(false);
+  };
+
+  const refreshMembers = async () => {
+    if (!supabase || !cohortId) return;
+    const { data, error } = await supabase.from('cohort_members').select('user_id,display_name,role').eq('cohort_id', cohortId).order('display_name');
+    if (error) Alert.alert('Could not load class members', error.message);
+    else { const roster = (data || []) as Member[]; setMembers(roster); const current = roster.find(member => member.user_id === sessionUserId); if (current) setRole(current.role); }
+  };
+
+  const sendMessage = async () => {
+    const body = draft.trim();
+    if (!body || !supabase || !cohortId || !sessionUserId) return;
+    setChatBusy(true);
+    const { error } = await supabase.from('cohort_messages').insert({
+      cohort_id: cohortId, user_id: sessionUserId, channel, body,
+    });
+    if (error) Alert.alert('Message not sent', error.message);
+    else { setDraft(''); await refreshMessages(); }
+    setChatBusy(false);
+  };
+
+  const verifyNote = async (note: Note) => {
+    if (!supabase) return;
+    const { error } = await supabase.from('course_notes').update({ verified: !note.verified }).eq('id', note.id);
+    if (error) Alert.alert('Could not update review', error.message);
+    else setNotes(current => current.map(item => item.id === note.id ? { ...item, verified: !note.verified } : item));
+  };
+
+  const openNote = async (note: Note) => {
+    if (!supabase) return;
+    const { data, error } = await supabase.storage.from('course-notes').createSignedUrl(note.storage_path, 3600);
+    if (error || !data?.signedUrl) { Alert.alert('Could not open file', error?.message || 'Try again when online.'); return; }
+    await Linking.openURL(data.signedUrl);
+  };
+
+  const uploadNote = async () => {
+    if (!supabase || !cohortId || !sessionUserId || !activeCourse) return;
+    const picked = await DocumentPicker.getDocumentAsync({
+      type: ['application/pdf','text/plain','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/msword','application/vnd.openxmlformats-officedocument.presentationml.presentation','application/vnd.ms-powerpoint','image/jpeg','image/png'],
+      copyToCacheDirectory: true,
+    }).catch((error: any) => { Alert.alert('Could not open files', error?.message || 'Try again.'); return null; });
+    if (!picked || picked.canceled) return;
+    const asset = picked.assets[0];
+    if (asset.size && asset.size > 20 * 1024 * 1024) { Alert.alert('File is too large', 'Choose a file smaller than 20 MB.'); return; }
+    setUploadBusy(true);
+    let storagePath = '';
+    try {
+      const bytes = await new File(asset.uri).bytes();
+      const ext = asset.name.includes('.') ? asset.name.split('.').pop()!.toLowerCase().replace(/[^a-z0-9]/g, '') : 'bin';
+      storagePath = cohortId + '/' + sessionUserId + '/' + Date.now() + '-' + Math.random().toString(36).slice(2) + '.' + ext;
+      const mimeType = asset.mimeType || 'application/octet-stream';
+      const uploaded = await supabase.storage.from('course-notes').upload(storagePath, bytes, { contentType: mimeType, upsert: false });
+      if (uploaded.error) throw uploaded.error;
+      const title = asset.name.replace(/\.[^.]+$/, '') || asset.name;
+      const { data, error } = await supabase.from('course_notes').insert({
+        cohort_id: cohortId, course_key: activeCourse, title, file_name: asset.name,
+        storage_path: storagePath, mime_type: mimeType, file_size: asset.size || bytes.byteLength,
+        uploaded_by: sessionUserId, uploaded_by_name: user,
+      }).select('*').single();
+      if (error) { await supabase.storage.from('course-notes').remove([storagePath]); throw error; }
+      setNotes(current => [data as Note, ...current]);
+      Alert.alert('Note uploaded', asset.name + ' was added to ' + activeCourse + '.');
+    } catch (error: any) {
+      Alert.alert('Upload failed', error?.message || 'Check your connection and try again.');
+    } finally { setUploadBusy(false); }
+  };
+
+  const changeMemberRole = async (member: Member, nextRole: Member['role']) => {
+    if (!supabase) return;
+    const { error } = await supabase.rpc('set_cohort_member_role', { p_user_id: member.user_id, p_role: nextRole });
+    if (error) { Alert.alert('Role not changed', error.message); return; }
+    setMembers(current => current.map(item => item.user_id === member.user_id ? { ...item, role: nextRole } : item));
+    if (member.user_id === sessionUserId) setRole(nextRole);
+  };
+
+  const inviteRoleOptions = (member: Member) => Alert.alert(
+    'Change class role', 'Choose a role for ' + (member.display_name || 'this member') + '.',
+    [
+      { text: 'Student', onPress: () => void changeMemberRole(member, 'Student') },
+      { text: 'Course rep', onPress: () => void changeMemberRole(member, 'Course rep') },
+      { text: 'Cohort admin', onPress: () => void changeMemberRole(member, 'Cohort admin') },
+    ],
+  );
+
   const renderSlot = (s: Slot, attendance = false) => <View key={s.id} style={styles.card}><View style={styles.between}><View style={{ flex: 1 }}><Text style={styles.courseTag}>{s.course}  ·  {s.start}–{s.end}</Text><Text style={styles.cardTitle}>{s.title}</Text><Text style={styles.muted}>{s.room}  ·  {s.lecturer}</Text></View>{pill(s.status, s.status === 'On time' ? 'green' : s.status === 'Cancelled' ? 'red' : 'amber')}</View>{attendance && <View style={styles.attendanceAction}>{checkin[s.id] ? <View style={{ flex: 1 }}><Text style={styles.successText}>✓  Present</Text><Text style={styles.muted}>Checked in {new Date(checkin[s.id]).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</Text></View> : <><View style={{ flex: 1 }}><Text style={styles.smallLabel}>ROOM CHECK-IN</Text><Text style={styles.muted}>{s.lat == null ? 'Room GPS needs admin setup' : `Within ${s.radiusM} m of ${s.room}`}</Text></View><Pressable disabled={locationBusy || s.lat == null} onPress={() => markAttendance(s)} style={[styles.button, (locationBusy || s.lat == null) && styles.disabled]}><Text style={styles.buttonText}>{locationBusy ? 'Checking…' : 'Check in'}</Text></Pressable></>}</View>}{attendance && role === 'Cohort admin' && <Pressable onPress={() => editGeofence(s)}><Text style={styles.link}>{s.lat == null ? 'Set room location' : 'Edit room location'}</Text></Pressable>}</View>;
 
   const renderSchedule = () => <>
     <View style={styles.hero}><Text style={styles.eyebrow}>YOUR NEXT CLASS</Text>{next ? <><Text style={styles.heroTitle}>{next.course} at {next.start}</Text><Text style={styles.heroMeta}>{next.title}  ·  {next.room}</Text><Text style={styles.heroMeta}>{dayName(next.day)}  ·  {next.lecturer}</Text></> : <Text style={styles.heroTitle}>No classes coming up</Text>}</View>
     {section('Your timetable', <Text style={styles.muted}>This week</Text>)}
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayRow}>{[1, 2, 3, 4, 5].map(d => <Pressable key={d} onPress={() => setSelectedDay(d)} style={[styles.dayButton, selectedDay === d && styles.dayButtonOn]}><Text style={[styles.dayLabel, selectedDay === d && styles.dayLabelOn]}>{dayName(d).slice(0, 3)}</Text><Text style={[styles.dayDate, selectedDay === d && styles.dayLabelOn]}>{d}</Text></Pressable>)}</ScrollView>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayRow}>{[1, 2, 3, 4, 5].map(d => { const date = dateForWeekday(d); return <Pressable key={d} onPress={() => setSelectedDay(d)} style={[styles.dayButton, selectedDay === d && styles.dayButtonOn]}><Text style={[styles.dayLabel, selectedDay === d && styles.dayLabelOn]}>{dayName(d).slice(0, 3)}</Text><Text style={[styles.dayDate, selectedDay === d && styles.dayLabelOn]}>{date.getDate()}</Text></Pressable>; })}</ScrollView>
     <Text style={styles.dayHeading}>{dayName(selectedDay)}</Text>{todays.length ? todays.map(s => renderSlot(s)) : card(<Text style={styles.muted}>No classes scheduled. Enjoy your free time.</Text>)}
   </>;
 
@@ -166,18 +289,39 @@ export default function App() {
     {assignments.map(a => <Pressable key={a.id} onPress={() => setAssignments(xs => xs.map(x => x.id === a.id ? { ...x, done: !x.done } : x))} style={[styles.card, a.done && styles.cardDone]}><View style={styles.between}><View style={{ flex: 1 }}><Text style={styles.courseTag}>{a.course}  ·  {a.done ? 'COMPLETED' : 'DUE ' + new Date(a.due).toLocaleDateString([], { month: 'short', day: 'numeric' })}</Text><Text style={[styles.cardTitle, a.done && styles.strike]}>{a.title}</Text><Text style={styles.muted}>{a.format}</Text></View><View style={[styles.checkbox, a.done && styles.checkboxOn]}>{a.done && <Text style={styles.checkMark}>✓</Text>}</View></View></Pressable>)}
   </>;
 
-  const renderNotes = () => <>
-    <View style={styles.intro}><Text style={styles.eyebrow}>SHARED STUDY MATERIAL</Text><Text style={styles.pageTitle}>Notes vault</Text><Text style={styles.muted}>Course notes organized by week and topic.</Text></View>
-    {Object.keys(C).map(course => <View key={course}>{section(course, <Text style={styles.muted}>{C[course as keyof typeof C]}</Text>)}{notes.filter(n => n.course === course).map(n => <View key={n.id} style={styles.card}><View style={styles.between}><View style={{ flex: 1 }}><Text style={styles.cardTitle}>{n.title}</Text><Text style={styles.muted}>Week {n.week}  ·  {n.format}  ·  by {n.by}</Text></View>{n.verified && pill('Verified', 'green')}</View><View style={styles.noteActions}>{role !== 'Student' && <Pressable onPress={() => setNotes(xs => xs.map(x => x.id === n.id ? { ...x, verified: !x.verified } : x))}><Text style={styles.link}>{n.verified ? 'Unverify' : 'Verify note'}</Text></Pressable>}<Pressable onPress={() => setNotes(xs => xs.map(x => x.id === n.id ? { ...x, saved: !x.saved } : x))}><Text style={styles.link}>{n.saved ? 'Saved offline ✓' : 'Save offline'}</Text></Pressable></View></View>)}</View>)}
-  </>;
+  const renderNotes = () => {
+    if (!activeCourse) return <>
+      <View style={styles.intro}><Text style={styles.eyebrow}>SHARED STUDY MATERIAL</Text><Text style={styles.pageTitle}>Course folders</Text><Text style={styles.muted}>Choose a course to browse or upload its class notes.</Text></View>
+      {Object.keys(C).map(course => {
+        const count = notes.filter(note => note.course_key === course).length;
+        return <Pressable key={course} onPress={() => setActiveCourse(course)} style={styles.card}>
+          <View style={styles.between}><View style={{ flex: 1 }}><Text style={styles.courseTag}>{course}</Text><Text style={styles.cardTitle}>{C[course as keyof typeof C]}</Text><Text style={styles.muted}>{count} {count === 1 ? 'file' : 'files'} · shared with your class</Text></View><Text style={{ color: blue, fontSize: 25, fontWeight: '800' }}>›</Text></View>
+        </Pressable>;
+      })}
+    </>;
+    const courseNotes = notes.filter(note => note.course_key === activeCourse);
+    return <>
+      <View style={styles.intro}><Pressable onPress={() => setActiveCourse(null)}><Text style={styles.link}>‹  All courses</Text></Pressable><Text style={styles.eyebrow}>{activeCourse}</Text><Text style={styles.pageTitle}>{C[activeCourse as keyof typeof C]}</Text><Text style={styles.muted}>Files in this course folder are shared with your cohort.</Text></View>
+      <View style={styles.between}><Text style={styles.sectionTitle}>Course notes</Text><Pressable disabled={uploadBusy} onPress={() => void uploadNote()} style={styles.sendButton}><Text style={styles.buttonText}>{uploadBusy ? 'Uploading…' : '＋ Upload'}</Text></Pressable></View>
+      <Text style={[styles.muted, { marginBottom: 12 }]}>PDF, Word, PowerPoint, text, JPG or PNG · up to 20 MB</Text>
+      {notesBusy ? <Text style={styles.muted}>Loading notes…</Text> : courseNotes.length === 0 ? <View style={styles.card}><Text style={styles.muted}>This folder is empty. Upload the first note for {activeCourse}.</Text></View> : courseNotes.map(note => <View key={note.id} style={styles.card}>
+        <View style={styles.between}><View style={{ flex: 1 }}><Text style={styles.courseTag}>{note.verified ? 'REVIEWED' : 'CLASS RESOURCE'}</Text><Text style={styles.cardTitle}>{note.title}</Text><Text style={styles.muted}>{note.file_name}</Text><Text style={styles.muted}>By {note.uploaded_by_name || 'Classmate'} · {new Date(note.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })} · {Math.max(1, Math.round(note.file_size / 1024))} KB</Text></View>{note.verified && pill('Verified', 'green')}</View>
+        <View style={styles.noteActions}><Pressable onPress={() => void openNote(note)}><Text style={styles.link}>Open / download</Text></Pressable>{role !== 'Student' && <Pressable onPress={() => void verifyNote(note)}><Text style={styles.link}>{note.verified ? 'Remove review' : 'Mark reviewed'}</Text></Pressable>}</View>
+      </View>)}
+    </>;
+  };
 
   const renderHub = () => <>
-    <View style={styles.intro}><Text style={styles.eyebrow}>COHORT CONVERSATION</Text><Text style={styles.pageTitle}>Class hub</Text><Text style={styles.muted}>A quieter place for questions and updates.</Text></View>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.channelRow}>{['announcements', ...Object.keys(C)].map(c => <Pressable key={c} onPress={() => setChannel(c)} style={[styles.channel, channel === c && styles.channelOn]}><Text style={[styles.channelText, channel === c && styles.channelTextOn]}>#{c.toLowerCase()}</Text></Pressable>)}</ScrollView>
-    {(messages[channel] || []).map(m => <View key={m.id} style={styles.card}><View style={styles.between}><Text style={styles.cardTitle}>{m.by}  {m.role !== 'Student' && pill(m.role, 'green')}</Text><Text style={styles.muted}>{m.time}</Text></View><Text style={styles.messageText}>{m.body}</Text>{channel !== 'announcements' && <Pressable onPress={() => setNotes(ns => [{ id: Date.now().toString(), course: channel, week: 0, title: m.body.slice(0, 48), format: 'Text', by: m.by, verified: false, saved: true }, ...ns])}><Text style={styles.link}>Save to notes</Text></Pressable>}</View>)}
-    {channel === 'announcements' && role === 'Student' ? <Text style={styles.muted}>Only course reps and admins can post announcements.</Text> : <View style={styles.composer}><TextInput value={draft} onChangeText={setDraft} placeholder={`Message #${channel.toLowerCase()}`} placeholderTextColor="#8895A3" style={styles.input} multiline /><Pressable style={styles.sendButton} onPress={() => { const body = draft.trim(); if (!body) return; setMessages(ms => ({ ...ms, [channel]: [...(ms[channel] || []), { id: Date.now().toString(), by: user, role, body, time: 'Now' }] })); setDraft(''); }}><Text style={styles.buttonText}>Send</Text></Pressable></View>}
+    <View style={styles.intro}><Text style={styles.eyebrow}>COHORT CONVERSATION</Text><Text style={styles.pageTitle}>Class hub</Text><Text style={styles.muted}>{role === 'Student' ? 'Chat with classmates in course channels. Reps post class announcements.' : role === 'Course rep' ? 'Post class announcements, chat in course channels, and review shared notes.' : 'Manage class roles, post announcements, and moderate shared learning resources.'}</Text></View>
+    {role === 'Cohort admin' && <>{section('Class members', <Text style={styles.muted}>{members.length} members</Text>)}{members.map(member => <View key={member.user_id} style={[styles.card, styles.between]}><View style={{ flex: 1 }}><Text style={styles.cardTitle}>{member.display_name || 'Student'}</Text><Text style={styles.muted}>{member.role}</Text></View><Pressable onPress={() => inviteRoleOptions(member)}><Text style={styles.link}>Change role</Text></Pressable></View>)}</>}
+    <View style={styles.between}>{section('Channels')}<Pressable onPress={() => void refreshMessages()}><Text style={styles.link}>{chatBusy ? 'Loading…' : 'Refresh'}</Text></Pressable></View>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.channelRow}>{['announcements', ...Object.keys(C)].map(c => <Pressable key={c} onPress={() => setChannel(c)} style={[styles.channel, channel === c && styles.channelOn]}><Text style={[styles.channelText, channel === c && styles.channelTextOn]}>{c === 'announcements' ? 'Announcements' : c}</Text></Pressable>)}</ScrollView>
+    {messages.length === 0 && !chatBusy ? <View style={styles.card}><Text style={styles.muted}>No messages here yet. Start the conversation.</Text></View> : messages.map(message => {
+      const sender = message.cohort_members;
+      return <View key={message.id} style={styles.card}><View style={styles.between}><View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 7 }}><Text style={styles.cardTitle}>{sender?.display_name || 'Classmate'}</Text>{sender && sender.role !== 'Student' && pill(sender.role, 'green')}</View><Text style={styles.muted}>{new Date(message.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</Text></View><Text style={styles.messageText}>{message.body}</Text></View>;
+    })}
+    {channel === 'announcements' && role === 'Student' ? <Text style={[styles.muted, { marginBottom: 12 }]}>Only class reps and admins can post announcements. Choose a course channel to message.</Text> : <View style={styles.composer}><TextInput value={draft} onChangeText={setDraft} placeholder={'Message ' + (channel === 'announcements' ? 'announcements' : channel)} placeholderTextColor="#8895A3" style={styles.input} multiline /><Pressable disabled={chatBusy || !draft.trim()} style={[styles.sendButton, chatBusy && styles.disabled]} onPress={() => void sendMessage()}><Text style={styles.buttonText}>{chatBusy ? 'Sending…' : 'Send'}</Text></Pressable></View>}
   </>;
-
   const submitAuth = async () => {
     if (!supabase) { Alert.alert('Setup needed', 'Add your Supabase project URL and publishable key to .env, apply the SQL migration, then restart Expo.'); return; }
     if (!emailInput.trim() || passwordInput.length < 8) { Alert.alert('Check your details', 'Enter a valid email and a password with at least 8 characters.'); return; }
@@ -193,8 +337,8 @@ export default function App() {
           if (joined.error) throw joined.error;
         }
         if (!data.user) throw new Error('Account was created, but user details were not returned. Sign in to continue.');
-        const membership = await supabase.from('cohort_members').select('role').eq('user_id', data.user.id).limit(1);
-        if (membership.data?.[0]?.role) setRole(membership.data[0].role as typeof role);
+        const membership = await supabase.from('cohort_members').select('cohort_id,role').eq('user_id', data.user.id).limit(1);
+        if (membership.data?.[0]) { setRole(membership.data[0].role as typeof role); setCohortId(membership.data[0].cohort_id); }
         setMemberVerified(Boolean(membership.data?.length));
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({ email: emailInput.trim(), password: passwordInput });
@@ -202,15 +346,17 @@ export default function App() {
         if (codeInput.trim()) {
           const joined = await supabase.rpc('join_cohort', { p_invite_code: codeInput.trim(), p_display_name: nameInput.trim() });
           if (joined.error) throw joined.error;
-          const membership = await supabase.from('cohort_members').select('role').eq('user_id', data.user.id).limit(1);
+          const membership = await supabase.from('cohort_members').select('cohort_id,role').eq('user_id', data.user.id).limit(1);
           if (membership.error) throw membership.error;
           if (!membership.data.length) throw new Error('Enter the invite code shared by your class admin.');
+          setCohortId(membership.data[0].cohort_id);
           setRole(membership.data[0].role as typeof role);
           setMemberVerified(true);
         } else {
           const membership = await supabase.from('cohort_members').select('cohort_id,role').eq('user_id', data.user.id).limit(1);
           if (membership.error) throw membership.error;
           if (!membership.data.length) throw new Error('Enter the invite code shared by your class admin.');
+          setCohortId(membership.data[0].cohort_id);
           setRole(membership.data[0].role as typeof role);
           setMemberVerified(true);
         }
@@ -242,3 +388,7 @@ export default function App() {
 const ink = '#182536', muted = '#788493', blue = '#2D4F76', paper = '#F5F6F2', line = '#E4E8E2', yellow = '#F4D64E';
 const styles = StyleSheet.create({ safe: { flex: 1, backgroundColor: paper }, content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 30 }, topbar: { paddingHorizontal: 20, height: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, brand: { flexDirection: 'row', alignItems: 'center', gap: 8 }, brandMark: { width: 44, height: 44, borderRadius: 14, backgroundColor: blue, alignItems: 'center', justifyContent: 'center' }, brandMarkSmall: { width: 30, height: 30, borderRadius: 10, backgroundColor: blue, alignItems: 'center', justifyContent: 'center' }, brandMarkText: { color: 'white', fontWeight: '900', fontSize: 18 }, brandName: { color: ink, fontWeight: '800', fontSize: 17, letterSpacing: -0.5 }, avatar: { width: 38, height: 38, borderRadius: 20, backgroundColor: '#E5EAF0', alignItems: 'center', justifyContent: 'center' }, avatarText: { color: blue, fontWeight: '800', fontSize: 16 }, hero: { backgroundColor: blue, borderRadius: 22, padding: 22, marginTop: 8, marginBottom: 28 }, eyebrow: { fontSize: 11, letterSpacing: 1.35, fontWeight: '800', color: muted, marginBottom: 7 }, heroTitle: { color: 'white', fontWeight: '800', letterSpacing: -0.7, fontSize: 25, marginTop: 5 }, heroMeta: { color: '#E1EAF4', fontSize: 14, marginTop: 5 }, sectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 21, marginBottom: 10 }, sectionTitle: { color: ink, fontSize: 18, fontWeight: '800', letterSpacing: -0.35 }, muted: { color: muted, fontSize: 13, lineHeight: 19 }, dayRow: { gap: 9, paddingVertical: 3 }, dayButton: { width: 57, height: 68, borderRadius: 17, backgroundColor: 'white', borderWidth: 1, borderColor: line, justifyContent: 'center', alignItems: 'center' }, dayButtonOn: { backgroundColor: blue, borderColor: blue }, dayLabel: { color: muted, fontSize: 12, fontWeight: '700' }, dayDate: { color: ink, fontSize: 17, fontWeight: '800', marginTop: 2 }, dayLabelOn: { color: 'white' }, dayHeading: { fontSize: 15, fontWeight: '800', color: ink, marginVertical: 14 }, card: { backgroundColor: 'white', borderWidth: 1, borderColor: line, borderRadius: 17, padding: 15, marginBottom: 10 }, between: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', justifyContent: 'space-between' }, courseTag: { fontSize: 11, letterSpacing: 0.55, color: blue, fontWeight: '800', marginBottom: 5 }, cardTitle: { color: ink, fontWeight: '800', fontSize: 16, letterSpacing: -0.2, marginBottom: 3 }, pill: { overflow: 'hidden', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 99, fontSize: 10, fontWeight: '800' }, pillGreen: { color: '#2D7548', backgroundColor: '#E4F2E8' }, pillAmber: { color: '#976000', backgroundColor: '#FFF1D5' }, pillRed: { color: '#A83D32', backgroundColor: '#FCE9E6' }, pillBlue: { color: blue, backgroundColor: '#E8EEF5' }, intro: { marginTop: 8, marginBottom: 19 }, pageTitle: { color: ink, fontSize: 30, fontWeight: '900', letterSpacing: -1, marginBottom: 5 }, hiddenTitle: { display: 'none' }, infoBox: { backgroundColor: '#E8EEF5', borderRadius: 17, padding: 15, flexDirection: 'row', gap: 11, alignItems: 'flex-start', marginBottom: 18 }, infoIcon: { color: blue, fontSize: 22, fontWeight: '800' }, infoTitle: { color: ink, fontWeight: '800', marginBottom: 3 }, attendanceAction: { marginTop: 15, borderTopWidth: 1, borderTopColor: line, paddingTop: 13, flexDirection: 'row', alignItems: 'center', gap: 10 }, smallLabel: { color: muted, fontSize: 10, fontWeight: '800', letterSpacing: 1, marginBottom: 3 }, button: { backgroundColor: blue, borderRadius: 12, paddingVertical: 11, paddingHorizontal: 15 }, buttonText: { color: 'white', fontWeight: '800', fontSize: 13 }, disabled: { opacity: 0.5 }, successText: { color: '#2D7548', fontWeight: '800', fontSize: 14, marginBottom: 2 }, link: { color: blue, fontWeight: '800', fontSize: 13, marginTop: 11 }, checkbox: { width: 25, height: 25, borderWidth: 1.5, borderColor: '#C9D1D9', borderRadius: 8, alignItems: 'center', justifyContent: 'center' }, checkboxOn: { backgroundColor: blue, borderColor: blue }, checkMark: { color: 'white', fontWeight: '900' }, cardDone: { opacity: 0.65 }, strike: { textDecorationLine: 'line-through', color: muted }, noteActions: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 3 }, channelRow: { gap: 8, paddingBottom: 15 }, channel: { backgroundColor: 'white', borderWidth: 1, borderColor: line, paddingHorizontal: 13, paddingVertical: 9, borderRadius: 99 }, channelOn: { backgroundColor: blue, borderColor: blue }, channelText: { color: ink, fontWeight: '700', fontSize: 13 }, channelTextOn: { color: 'white' }, messageText: { color: ink, fontSize: 15, lineHeight: 22, marginTop: 10 }, composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginTop: 8 }, input: { flex: 1, minHeight: 45, maxHeight: 110, backgroundColor: 'white', borderColor: line, borderWidth: 1, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 11, color: ink }, sendButton: { backgroundColor: blue, borderRadius: 13, paddingHorizontal: 17, paddingVertical: 13 }, glassNavShadow: { position: 'absolute', left: 16, right: 16, bottom: 10, borderRadius: 28, shadowColor: '#51677A', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.20, shadowRadius: 18, elevation: 16, zIndex: 20 }, glassNav: { height: 72, borderRadius: 28, borderWidth: 1, borderColor: 'rgba(255,255,255,0.78)', backgroundColor: 'rgba(255,255,255,0.30)', overflow: 'hidden', flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingHorizontal: 5, paddingVertical: 7 }, glassHighlight: { position: 'absolute', left: 15, right: 15, top: 1, height: 1, backgroundColor: 'rgba(255,255,255,0.94)' }, navItem: { alignItems: 'center', justifyContent: 'center', width: '20%' }, navIconWrap: { width: 47, height: 31, borderRadius: 16, alignItems: 'center', justifyContent: 'center' }, navIconWrapOn: { backgroundColor: '#E8EEF5' }, navIcon: { color: muted, fontSize: 19, fontWeight: '700' }, navIconOn: { color: blue }, navLabel: { color: muted, fontSize: 10, fontWeight: '600', marginTop: 2 }, navLabelOn: { color: blue, fontWeight: '800' }, joinWrap: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 32 }, joinEyebrow: { color: blue, fontSize: 11, fontWeight: '900', letterSpacing: 1.5, marginTop: 45, marginBottom: 10 }, joinTitle: { color: ink, fontSize: 41, lineHeight: 44, fontWeight: '900', letterSpacing: -1.8, maxWidth: 340 }, joinText: { color: muted, fontSize: 16, lineHeight: 24, marginTop: 12, marginBottom: 25, maxWidth: 330 }, joinCard: { backgroundColor: 'white', padding: 18, borderRadius: 20, borderWidth: 1, borderColor: line }, fieldLabel: { color: ink, fontWeight: '700', fontSize: 13, marginBottom: 7, marginTop: 4 }, formInput: { backgroundColor: paper, borderWidth: 1, borderColor: line, borderRadius: 12, height: 48, paddingHorizontal: 13, fontSize: 15, marginBottom: 13, color: ink }, roleRow: { flexDirection: 'row', gap: 6, marginBottom: 16 }, roleChoice: { flex: 1, paddingVertical: 10, paddingHorizontal: 3, borderRadius: 11, backgroundColor: paper, borderWidth: 1, borderColor: line, alignItems: 'center' }, roleChoiceOn: { backgroundColor: '#E8EEF5', borderColor: blue }, roleText: { color: muted, fontSize: 10, fontWeight: '700' }, roleTextOn: { color: blue }, joinButton: { height: 50, borderRadius: 13, backgroundColor: blue, alignItems: 'center', justifyContent: 'center' }, joinButtonText: { color: 'white', fontSize: 15, fontWeight: '800' }, demoHint: { color: muted, fontSize: 11, textAlign: 'center', marginTop: 12 }, joinFoot: { color: muted, textAlign: 'center', fontSize: 12, marginTop: 20 }, modalShade: { flex: 1, backgroundColor: 'rgba(11,22,34,0.45)', justifyContent: 'flex-end' }, modalCard: { backgroundColor: 'white', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 22, paddingBottom: 32 }, modalActions: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 }, cancelButton: { height: 50, paddingHorizontal: 18, borderRadius: 13, backgroundColor: paper, justifyContent: 'center' }, cancelText: { color: ink, fontWeight: '700' }
 });
+
+
+
+

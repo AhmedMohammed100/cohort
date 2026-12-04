@@ -11,7 +11,7 @@ cd "$env:USERPROFILE\OneDrive\Desktop\cohort"
 node .\node_modules\expo\bin\cli start --clear
 ```
 
-This launches the Expo CLI bundled in this project directly, without requiring `pnpm` or `npm` on your PATH. If you clone the repository into a clean folder, install dependencies first with `pnpm install` or `npm install`.
+This launches the Expo CLI bundled in this project directly, without requiring `pnpm` or `npm` on your PATH. If you clone the repository into a clean folder, install dependencies first with `npm install`.
 
 Scan the QR code with Expo Go. SQLite and the glass navigation blur are supported in Expo Go. Keep `.env` on your machine; it is ignored by Git.
 
@@ -23,11 +23,37 @@ Scan the QR code with Expo Go. SQLite and the glass navigation blur are supporte
 4. Copy [.env.example](.env.example) to `.env`. Fill in the project URL and the project's publishable key. Never put a service-role key in the mobile app.
 5. Restart Expo with `node .\node_modules\expo\bin\cli start --clear`.
 
-The app uses Supabase Auth email/password sign-up and sign-in. New accounts need the class invite code. If email confirmation is enabled in Supabase, confirm your email first, then sign in with that code. Accounts must belong to the cohort before the app opens. To appoint an administrator, update that member's `cohort_members.role` to `Cohort admin` in Supabase SQL Editor (look up the account UUID in **Authentication → Users**). Admins can then configure room coordinates.
+The app uses Supabase Auth email/password sign-up and sign-in. New accounts need the class invite code. If email confirmation is enabled in Supabase, confirm your email first, then sign in with that code. Accounts must belong to the cohort before the app opens. After the shared-data migration, promote the first cohort admin with the SQL below; admins can then assign roles in the app and configure room coordinates.
+
+## Shared chat, notes and roles
+
+1. In Supabase **SQL Editor**, open a new query.
+2. Copy the full contents of `supabase/migrations/0002_shared_hub_notes_roles.sql` from the project and run it. Expect **Success. No rows returned.**
+3. Promote your own account to the first cohort admin once. Replace the email with the same email you use in Cohort Hub, then run:
+
+```sql
+update public.cohort_members m
+set role = 'Cohort admin'
+from auth.users u
+where m.user_id = u.id
+  and m.cohort_id = (select id from public.cohorts where name = 'DIT Morning Class' limit 1)
+  and u.email = 'YOUR_SIGNUP_EMAIL'
+returning user_id, role;
+```
+
+The migration creates shared course chat, a private Storage bucket, course note metadata, and role-protected policies. In the app, admins can assign roles from **Hub → Class members**. Students can chat in course channels and upload notes; Course reps can also post announcements and review notes; Cohort admins can manage member roles and have all rep capabilities. Role permissions are checked in Supabase as well as hidden or shown in the app.
+
+### Shared data and uploads
+
+Course folders and chat are cohort-wide, while assignments and attendance check-ins stay in each student's private snapshot. Notes accept PDF, Word, PowerPoint, text, JPG, and PNG files up to 20 MB. Files are stored in a private Supabase Storage bucket and opened through short-lived signed links. The migration enables realtime updates for chat when the Supabase realtime publication is available.
+
+## Next UI pass
+
+The next major improvement is a visual refresh across the app: give the floating bottom navigation a true liquid-glass treatment with a curved active capsule; redesign the course folders as colorful folder tiles; make buttons more polished and tactile; and refine the top bar and page headers with stronger hierarchy, spacing, and color. Keep the current functional flows intact while making the overall interface feel more lively and cohesive.
 
 ## Offline data and sync
 
-Each student's app snapshot is cached in persistent SQLite on the phone. Changes enter a SQLite outbox and sync to that student's Supabase account when a connection is available. The queue retries after network recovery and when the app returns to the foreground. This currently syncs personal snapshots; shared class-wide messages and content need cohort-scoped tables before classmates can see each other's updates.
+Each student's app snapshot is cached in persistent SQLite on the phone. Changes enter a SQLite outbox and sync to that student's Supabase account when a connection is available. The queue retries after network recovery and when the app returns to the foreground. This syncs each student's personal snapshots; shared chat and course notes are stored separately in cohort-scoped Supabase tables and private file storage.
 
 ## ATU DIT morning timetable
 
@@ -45,3 +71,10 @@ The timetable does not provide codes for Fundamentals of ICT or Principles of Pr
 Attendance requires foreground location permission, a fresh GPS reading, and presence within the configured radius during the check-in window (15 minutes before start through 15 minutes after end). The timetable PDF does not include GPS coordinates. An administrator must enter each lecture room's real latitude and longitude before attendance check-in works. The default radius is 100 m.
 
 For official attendance, validate membership, time windows, and location on the server. Client-side GPS can be spoofed; a rotating room QR code or BLE signal would provide stronger in-room verification.
+
+
+
+
+
+
+
