@@ -43,9 +43,13 @@ returning user_id, role;
 
 The migration creates shared course chat, a private Storage bucket, course note metadata, and role-protected policies. In the app, admins can assign roles from **Hub → Class members**. Students can chat in course channels and upload notes; Course reps can also post announcements and review notes; Cohort admins can manage member roles and have all rep capabilities. Role permissions are checked in Supabase as well as hidden or shown in the app.
 
+### Hub conversation updates
+
+After running migration `0002`, run `supabase/migrations/0003_hub_conversations.sql` and then `supabase/migrations/0004_hub_attachments.sql` in the Supabase SQL Editor. These add replies, reactions, and private chat attachments. Chat uploads support images, documents, video, and audio up to 50 MB per file. Attachments are private to cohort members and open through a short-lived signed link.
+
 ### Shared data and uploads
 
-Course folders and chat are cohort-wide, while assignments and attendance check-ins stay in each student's private snapshot. Notes accept PDF, Word, PowerPoint, text, JPG, and PNG files up to 20 MB. Files are stored in a private Supabase Storage bucket and opened through short-lived signed links. The migration enables realtime updates for chat when the Supabase realtime publication is available.
+Course folders and chat are cohort-wide, while assignments and attendance check-ins stay in each student's private snapshot. Notes accept PDF, Word, PowerPoint, text, JPG, and PNG files up to 20 MB. Files are stored in private Supabase Storage buckets and opened through short-lived signed links. The migrations enable realtime updates for chat and its attachments when the Supabase realtime publication is available.
 
 ## Next UI pass
 

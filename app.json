@@ -4,6 +4,11 @@
     "slug": "cohort-hub",
     "version": "1.0.0",
     "orientation": "portrait",
+    "androidStatusBar": {
+      "barStyle": "dark-content",
+      "backgroundColor": "#F7F8F5",
+      "translucent": false
+    },
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "ios": {
