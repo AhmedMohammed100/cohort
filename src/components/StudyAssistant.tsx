@@ -51,10 +51,10 @@ export function StudyAssistant({ courseKey, courseName, cohortId }: Props) {
         <View style={styles.header}>
           <View style={styles.headerIcon}><Sparkles size={21} color="#60499A" /></View>
           <View style={{ flex: 1 }}><Text style={styles.eyebrow}>AI STUDY SUPPORT · {courseKey}</Text><Text style={styles.title}>Study assistant</Text></View>
-          <Pressable accessibilityLabel="Close study assistant" onPress={() => setOpen(false)} style={styles.close}><X size={20} color="#253444" /></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close study assistant" hitSlop={8} onPress={() => setOpen(false)} style={styles.close}><X size={20} color="#253444" /></Pressable>
         </View>
         <Text style={styles.course}>{courseName}</Text>
-        <View style={styles.modeRow}>{modes.map(item => { const Icon = item.icon; const active = mode === item.key; return <Pressable key={item.key} onPress={() => setMode(item.key)} style={[styles.mode, active && styles.modeActive]}><Icon size={15} color={active ? 'white' : '#53677A'} /><Text style={[styles.modeText, active && styles.modeTextActive]}>{item.label}</Text></Pressable>; })}</View>
+        <View style={styles.modeRow}>{modes.map(item => { const Icon = item.icon; const active = mode === item.key; return <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={item.label + " mode"} accessibilityState={{ selected: active }} onPress={() => setMode(item.key)} style={[styles.mode, active && styles.modeActive]}><Icon size={15} color={active ? 'white' : '#53677A'} /><Text style={[styles.modeText, active && styles.modeTextActive]}>{item.label}</Text></Pressable>; })}</View>
         <ScrollView style={styles.transcript} contentContainerStyle={styles.transcriptContent} keyboardShouldPersistTaps="handled">
           {turns.length === 0 && <View style={styles.welcome}><Sparkles size={24} color="#60499A" /><Text style={styles.welcomeTitle}>Let’s study this course</Text><Text style={styles.body}>Ask for a clear explanation, paste class material to summarize, or request practice questions. AI responses can be wrong, so verify them with your lecturer and course materials.</Text></View>}
           {turns.map(turn => <View key={turn.id} style={[styles.bubble, turn.role === 'user' ? styles.userBubble : styles.assistantBubble]}><Text style={[styles.bubbleText, turn.role === 'user' && styles.userBubbleText]}>{turn.text}</Text>{turn.role === 'assistant' && turn.source && <Text style={styles.source}>{turn.source}</Text>}</View>)}
@@ -63,7 +63,7 @@ export function StudyAssistant({ courseKey, courseName, cohortId }: Props) {
         <View style={styles.composer}>
           <TextInput value={draft} onChangeText={setDraft} placeholder={modes.find(item => item.key === mode)?.placeholder} placeholderTextColor="#8592A0" multiline maxLength={2000} style={styles.questionInput} />
           <TextInput value={sourceText} onChangeText={setSourceText} placeholder="Paste course text here (optional; up to 12,000 characters)" placeholderTextColor="#8592A0" multiline maxLength={12000} style={styles.contextInput} />
-          <Pressable disabled={busy || !draft.trim()} onPress={() => void ask()} style={[styles.askButton, (busy || !draft.trim()) && { opacity: 0.55 }]}><Sparkles size={17} color="white" /><Text style={styles.askText}>{busy ? 'Please wait…' : 'Ask assistant'}</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Ask the study assistant" disabled={busy || !draft.trim()} onPress={() => void ask()} style={[styles.askButton, (busy || !draft.trim()) && { opacity: 0.55 }]}><Sparkles size={17} color="white" /><Text style={styles.askText}>{busy ? 'Please wait…' : 'Ask assistant'}</Text></Pressable>
           <Text style={styles.disclaimer}>Your question and pasted text are sent to the configured AI provider for processing. Cohort Hub does not save assistant chats.</Text>
         </View>
       </View>
