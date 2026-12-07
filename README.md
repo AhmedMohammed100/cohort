@@ -7,7 +7,7 @@ A mobile-first Expo / React Native app for the Diploma in Information Technology
 The dependencies are already installed in the `cohort` folder. From PowerShell, run:
 
 ```powershell
-cd "$env:USERPROFILE\OneDrive\Desktop\cohort"
+cd C:\cohort
 node .\node_modules\expo\bin\cli start --clear
 ```
 
@@ -51,9 +51,22 @@ After running migration `0002`, run `supabase/migrations/0003_hub_conversations.
 
 Course folders and chat are cohort-wide, while assignments and attendance check-ins stay in each student's private snapshot. Notes accept PDF, Word, PowerPoint, text, JPG, and PNG files up to 20 MB. Files are stored in private Supabase Storage buckets and opened through short-lived signed links. The migrations enable realtime updates for chat and its attachments when the Supabase realtime publication is available.
 
-## Next UI pass
+## UI refresh
 
-The next major improvement is a visual refresh across the app: give the floating bottom navigation a true liquid-glass treatment with a curved active capsule; redesign the course folders as colorful folder tiles; make buttons more polished and tactile; and refine the top bar and page headers with stronger hierarchy, spacing, and color. Keep the current functional flows intact while making the overall interface feel more lively and cohesive.
+The floating navigation now uses a translucent glass capsule with a curved active highlight, course folders use distinct colors, and the app has refined buttons, top bar, and page headers.
+
+## Phase 4: AI study assistant
+
+The Notes tab has a course-specific study assistant with **Explain**, **Summarize**, and **Practice** modes. Students can paste course text to ground a summary or practice set. AI answers are labeled and should be checked against course materials; they are not official lecturer instructions or grading decisions. Cohort Hub does not store assistant chat history. Questions and any pasted text are sent to the configured AI provider for processing.
+
+The assistant runs through a Supabase Edge Function so the AI provider key stays off student phones. To enable live answers:
+
+1. Install the Supabase CLI if needed, then sign in in PowerShell with `npx supabase login`.
+2. Link the local project to the same Supabase project: `npx supabase link --project-ref YOUR_PROJECT_REF`. Find the project ref in Supabase **Project Settings → General**.
+3. Add `OPENAI_API_KEY` as a Supabase Edge Function secret (Supabase **Project Settings → Edge Functions → Secrets**). Optionally set `OPENAI_MODEL` to a model available to your provider account; the function defaults to `gpt-4o-mini`.
+4. From `C:\cohort`, deploy the function with `npx supabase functions deploy study-assistant`.
+
+The mobile app only needs the existing Supabase URL and publishable key in `.env`. Never put the AI provider key in `.env` or any `EXPO_PUBLIC_` variable. The assistant requires an internet connection and is unavailable until the Edge Function and secret are configured.
 
 ## Offline data and sync
 
