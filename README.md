@@ -45,7 +45,7 @@ The migration creates shared course chat, a private Storage bucket, course note 
 
 ### Hub conversation updates
 
-After running migration `0002`, run `supabase/migrations/0003_hub_conversations.sql` and then `supabase/migrations/0004_hub_attachments.sql` in the Supabase SQL Editor. These add replies, reactions, and private chat attachments. Chat uploads support images, documents, video, and audio up to 50 MB per file. Attachments are private to cohort members and open through a short-lived signed link.
+After running migration `0002`, run `supabase/migrations/0003_hub_conversations.sql`, `supabase/migrations/0004_hub_attachments.sql`, and `supabase/migrations/0005_hub_study_group_channels.sql` in the Supabase SQL Editor. These add replies, reactions, private chat attachments, and the General chat, Exam prep, and Assignments channels. Chat uploads support images, documents, video, and audio up to 50 MB per file. Attachments are private to cohort members and open through a short-lived signed link.
 
 ### Shared data and uploads
 
