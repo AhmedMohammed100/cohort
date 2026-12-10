@@ -1,0 +1,12 @@
+export type Tab = 'schedule' | 'attendance' | 'tasks' | 'notes' | 'hub';
+export type Role = 'Student' | 'Course rep' | 'Cohort admin';
+export type Slot = { id: string; day: number; start: string; end: string; course: string; title: string; room: string; lecturer: string; status: 'On time' | 'Venue changed' | 'Cancelled'; lat?: number; lon?: number; radiusM: number };
+export type Assignment = { id: string; course: string; title: string; due: string; format: string; done: boolean };
+export type Note = { id: string; course_key: string; title: string; file_name: string; storage_path: string; mime_type: string; file_size: number; uploaded_by: string; uploaded_by_name: string; verified: boolean; created_at: string };
+export type Message = { id: string; user_id: string; channel: string; body: string; created_at: string; reply_to_id?: string | null; cohort_members?: { display_name: string; role: string } | null };
+export type Reaction = { message_id: string; user_id: string; emoji: string };
+export type MessageAttachment = { id: string; message_id: string; file_name: string; storage_path: string; mime_type: string; file_size: number };
+export type Member = { user_id: string; display_name: string; role: Role };
+export type CalendarEvent = { id: string; date: string; title: string; detail: string; kind: 'class' | 'assignment' };
+export type AppNotification = { id: string; title: string; detail: string; target: Tab; createdAt: string };
+export type MonthlyProgress = { held: number; attended: number; attendancePercent: number; completedTasks: number; totalTasks: number };

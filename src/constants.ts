@@ -1,0 +1,11 @@
+import { AudioLines, FileText, Image as ImageIcon, Video, type LucideIcon } from 'lucide-react-native';
+
+export const C = { DIT111: 'Principles of Economics', DIT103: 'Communication Skills', ICT: 'Fundamentals of ICT', PROGRAMMING: 'Principles of Programming', DIT107: 'ICT System Support', DIT101: 'Introduction to Pure Mathematics' };
+export const folderPalette: Record<string, { bg: string; accent: string; dark: string }> = { DIT111: { bg: '#FFF3DF', accent: '#E7A43B', dark: '#88571C' }, DIT103: { bg: '#E7F4EF', accent: '#55A88A', dark: '#276B58' }, ICT: { bg: '#E9F0FF', accent: '#6889D8', dark: '#3B5794' }, PROGRAMMING: { bg: '#F1EBFF', accent: '#9575D8', dark: '#60499A' }, DIT107: { bg: '#FFECE8', accent: '#E27B69', dark: '#A44D40' }, DIT101: { bg: '#E8F4F8', accent: '#51A0BD', dark: '#2B6D84' } };
+export const dayName = (n: number) => ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][n];
+export const dateForWeekday = (weekday: number) => { const today = new Date(); const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate()); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + weekday - 1); return monday; };
+export const mins = (s: string) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+export const localDateKey = (d: Date) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+export const countdownLabel = (n: number) => n <= 0 ? 'Starting now' : n < 60 ? 'Starts in ' + n + ' min' : 'Starts in ' + Math.floor(n / 60) + ' hr' + (n % 60 ? ' ' + (n % 60) + ' min' : '');
+export function distanceMeters(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) { const R = 6371000, rad = (v: number) => v * Math.PI / 180; const dLat = rad(b.latitude - a.latitude), dLon = rad(b.longitude - a.longitude); const x = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(dLon / 2) ** 2; return 2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x)); }
+export const attachmentIconFor = (mimeType: string): LucideIcon => mimeType.startsWith('image/') ? ImageIcon : mimeType.startsWith('video/') ? Video : mimeType.startsWith('audio/') ? AudioLines : FileText;
