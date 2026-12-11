@@ -12,6 +12,23 @@ const modes: { key: Mode; label: string; icon: typeof Lightbulb; placeholder: st
   { key: 'practice', label: 'Practice', icon: Sparkles, placeholder: 'Which topic should I make practice questions about?' },
 ];
 
+function cleanAssistantFormatting(value: string) {
+  return value
+    .replace(/```[\w-]*\n?/g, '')
+    .replace(/```/g, '')
+    .replace(/^\s{0,3}#{1,6}\s*/gm, '')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/__(.*?)__/g, '$1')
+    .replace(/~~(.*?)~~/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/^\s*[-*]\s+/gm, '• ')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/^\s*[-*_]{3,}\s*$/gm, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export function StudyAssistant({ courseKey, courseName, cohortId }: Props) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>('explain');
@@ -34,9 +51,16 @@ export function StudyAssistant({ courseKey, courseName, cohortId }: Props) {
       });
       if (error) throw error;
       if (typeof data?.answer !== 'string' || !data.answer.trim()) throw new Error('The assistant returned an empty answer. Try again.');
-      setTurns(current => [...current, { id: String(Date.now()) + '-answer', role: 'assistant', text: data.answer, source: data.sourceLabel }]);
+      setTurns(current => [...current, { id: String(Date.now()) + '-answer', role: 'assistant', text: cleanAssistantFormatting(data.answer), source: data.sourceLabel }]);
     } catch (error: any) {
-      setTurns(current => [...current, { id: String(Date.now()) + '-error', role: 'assistant', text: error?.message || 'Could not reach the study assistant. Check your connection and try again.' }]);
+      let message = error?.message || 'Could not reach the study assistant. Check your connection and try again.';
+      const response = error?.context;
+      if (response && typeof response.clone === 'function' && typeof response.status === 'number') {
+        const details = await response.clone().json().catch(() => null);
+        if (typeof details?.error === 'string') message = details.error;
+        else message = `${message} (HTTP ${response.status})`;
+      }
+      setTurns(current => [...current, { id: String(Date.now()) + '-error', role: 'assistant', text: message }]);
     } finally { setBusy(false); }
   };
 

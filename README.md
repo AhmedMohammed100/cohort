@@ -63,10 +63,10 @@ The assistant runs through a Supabase Edge Function so the AI provider key stays
 
 1. Install the Supabase CLI if needed, then sign in in PowerShell with `npx supabase login`.
 2. Link the local project to the same Supabase project: `npx supabase link --project-ref YOUR_PROJECT_REF`. Find the project ref in Supabase **Project Settings → General**.
-3. Add `OPENAI_API_KEY` as a Supabase Edge Function secret (Supabase **Project Settings → Edge Functions → Secrets**). Optionally set `OPENAI_MODEL` to a model available to your provider account; the function defaults to `gpt-4o-mini`.
+3. In Supabase **Project Settings → Edge Functions → Secrets**, add `GEMINI_API_KEY` and paste your key from Google AI Studio as its value. Optionally set `GEMINI_MODEL` to a model available to your account; the function defaults to the low-latency `gemini-3.5-flash-lite`.
 4. From `C:\cohort`, deploy the function with `npx supabase functions deploy study-assistant`.
 
-The mobile app only needs the existing Supabase URL and publishable key in `.env`. Never put the AI provider key in `.env` or any `EXPO_PUBLIC_` variable. The assistant requires an internet connection and is unavailable until the Edge Function and secret are configured.
+The mobile app only needs the existing Supabase URL and publishable key in `.env`. Never put the Gemini key in `.env`, any `EXPO_PUBLIC_` variable, or GitHub. The assistant requires an internet connection and is unavailable until the Edge Function and secret are configured.
 
 ## Offline data and sync
 
