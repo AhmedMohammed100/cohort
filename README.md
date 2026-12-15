@@ -74,12 +74,12 @@ Each student's app snapshot is cached in persistent SQLite on the phone. Changes
 
 ## ATU DIT morning timetable
 
+- Tuesday, 11 am–1 pm: DIT 103, Communication Skills — CIBT
 - Tuesday, 1–3 pm: DIT 111, Principles of Economics — Great Hall
-- Wednesday, 9–11 am: DIT 103, Communication Skills — Great Hall
-- Wednesday, 11 am–1 pm: Fundamentals of ICT — Fashion Lab (in batches)
-- Wednesday, 1–5 pm: Principles of Programming — in batches
-- Friday, 11 am–1 pm: DIT 107, ICT System Support — Great Hall
-- Friday, 1–3 pm: DIT 101, Introduction to Pure Mathematics — Great Hall
+- Wednesday, 9 am–1 pm: Fundamentals of ICT — Fashion Lab (in batches)
+- Wednesday, 1–5 pm: Principles of Programming — Fashion Lab (in batches)
+- Friday, 11 am–1 pm: DIT 107, ICT System Support — CIBT
+- Friday, 1–3 pm: DIT 101, Introduction to Pure Mathematics — CIBT
 
 The timetable does not provide codes for Fundamentals of ICT or Principles of Programming, so none are invented.
 

@@ -22,13 +22,28 @@ import { NotesScreen } from './src/screens/NotesScreen';
 import { HubComposer, HubScreen } from './src/screens/HubScreen';
 
 const initialSlots: Slot[] = [
+  { id: 'dit103', day: 2, start: '11:00', end: '13:00', course: 'DIT 103', title: 'Communication Skills', room: 'CIBT', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
   { id: 'dit111', day: 2, start: '13:00', end: '15:00', course: 'DIT 111', title: 'Principles of Economics', room: 'Great Hall', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
-  { id: 'dit103', day: 3, start: '09:00', end: '11:00', course: 'DIT 103', title: 'Communication Skills', room: 'Great Hall', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
-  { id: 'ict-fundamentals', day: 3, start: '11:00', end: '13:00', course: 'Fundamentals of ICT', title: 'Fundamentals of ICT', room: 'Fashion Lab (In Batches)', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
-  { id: 'programming', day: 3, start: '13:00', end: '17:00', course: 'Principles of Programming', title: 'Principles of Programming', room: 'In Batches', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
-  { id: 'dit107', day: 5, start: '11:00', end: '13:00', course: 'DIT 107', title: 'ICT System Support', room: 'Great Hall', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
-  { id: 'dit101', day: 5, start: '13:00', end: '15:00', course: 'DIT 101', title: 'Introduction to Pure Mathematics', room: 'Great Hall', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
+  { id: 'ict-fundamentals', day: 3, start: '09:00', end: '13:00', course: 'Fundamentals of ICT', title: 'Fundamentals of ICT', room: 'Fashion Lab (In Batches)', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
+  { id: 'programming', day: 3, start: '13:00', end: '17:00', course: 'Principles of Programming', title: 'Principles of Programming', room: 'Fashion Lab (In Batches)', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
+  { id: 'dit107', day: 5, start: '11:00', end: '13:00', course: 'DIT 107', title: 'ICT System Support', room: 'CIBT', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
+  { id: 'dit101', day: 5, start: '13:00', end: '15:00', course: 'DIT 101', title: 'Introduction to Pure Mathematics', room: 'CIBT', lecturer: 'DIT Morning Class', status: 'On time', radiusM: 100 },
 ];
+const mergeTimetableSlots = (savedSlots: unknown): Slot[] => {
+  const saved = Array.isArray(savedSlots) ? savedSlots as Slot[] : [];
+  const savedById = new Map(saved.map(slot => [slot.id, slot]));
+  const timetableIds = new Set(initialSlots.map(slot => slot.id));
+  const refreshed = initialSlots.map(slot => {
+    const previous = savedById.get(slot.id);
+    const previousGeofence = previous?.room === slot.room
+      ? { lat: previous.lat, lon: previous.lon }
+      : { lat: undefined, lon: undefined };
+    return previous
+      ? { ...previous, ...slot, status: previous.status, radiusM: previous.radiusM, ...previousGeofence }
+      : slot;
+  });
+  return [...refreshed, ...saved.filter(slot => !timetableIds.has(slot.id))];
+};
 const initialAssignments: Assignment[] = [];
 const tabs: { key: Tab; label: string; icon: LucideIcon }[] = [{ key: 'schedule', label: 'Today', icon: CalendarDays }, { key: 'attendance', label: 'Attend', icon: MapPin }, { key: 'tasks', label: 'Tasks', icon: ListTodo }, { key: 'notes', label: 'Notes', icon: NotebookTabs }, { key: 'hub', label: 'Hub', icon: MessageCircle }];
 
@@ -127,7 +142,7 @@ export default function App() {
   }, []);
 
   const applySnapshot = (d: Record<string, any>) => {
-    setSlots(d.slots || initialSlots); setAssignments(d.assignments || initialAssignments);
+    setSlots(mergeTimetableSlots(d.slots)); setAssignments(d.assignments || initialAssignments);
     setCheckin(d.checkin || {}); setReadNotificationIds(d.readNotificationIds || []);
   };
   useEffect(() => {
