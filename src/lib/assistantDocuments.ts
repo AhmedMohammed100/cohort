@@ -1,0 +1,72 @@
+import type { AssistantFile } from './assistantFiles';
+
+const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function utf8(value: string): number[] {
+  const bytes: number[] = [];
+  for (const char of value) {
+    const n = char.codePointAt(0)!;
+    if (n < 128) bytes.push(n);
+    else if (n < 2048) bytes.push(192 | n >> 6, 128 | n & 63);
+    else if (n < 65536) bytes.push(224 | n >> 12, 128 | n >> 6 & 63, 128 | n & 63);
+    else bytes.push(240 | n >> 18, 128 | n >> 12 & 63, 128 | n >> 6 & 63, 128 | n & 63);
+  }
+  return bytes;
+}
+export function bytesToBase64(bytes: number[]): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = bytes[i] << 16 | (bytes[i + 1] || 0) << 8 | (bytes[i + 2] || 0);
+    out += alphabet[n >> 18 & 63] + alphabet[n >> 12 & 63] + (i + 1 < bytes.length ? alphabet[n >> 6 & 63] : '=') + (i + 2 < bytes.length ? alphabet[n & 63] : '=');
+  }
+  return out;
+}
+const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+function zip(entries: [string, string][]): number[] {
+  const out: number[] = [], central: number[] = [];
+  const put = (a: number[], n: number, count: number) => { for (let i = 0; i < count; i++) a.push(n >>> (8 * i) & 255); };
+  const crc = (data: number[]) => { let c = -1; for (const b of data) { c ^= b; for (let i = 0; i < 8; i++) c = c >>> 1 ^ (c & 1 ? 0xedb88320 : 0); } return (c ^ -1) >>> 0; };
+  for (const [name, content] of entries) {
+    const key = utf8(name), data = utf8(content), sum = crc(data), offset = out.length;
+    put(out, 0x04034b50, 4); put(out, 20, 2); put(out, 0, 2); put(out, 0, 2); put(out, 0, 4); put(out, sum, 4); put(out, data.length, 4); put(out, data.length, 4); put(out, key.length, 2); put(out, 0, 2); out.push(...key, ...data);
+    put(central, 0x02014b50, 4); put(central, 20, 2); put(central, 20, 2); put(central, 0, 2); put(central, 0, 2); put(central, 0, 4); put(central, sum, 4); put(central, data.length, 4); put(central, data.length, 4); put(central, key.length, 2); put(central, 0, 2); put(central, 0, 2); put(central, 0, 2); put(central, 0, 2); put(central, 0, 4); put(central, offset, 4); central.push(...key);
+  }
+  const start = out.length; out.push(...central); put(out, 0x06054b50, 4); put(out, 0, 4); put(out, entries.length, 2); put(out, entries.length, 2); put(out, central.length, 4); put(out, start, 4); put(out, 0, 2); return out;
+}
+function word(text: string): number[] {
+  const paragraphs = text.split('\n').map(line => '<w:p><w:r><w:t xml:space="preserve">' + xml(line) + '</w:t></w:r></w:p>').join('');
+  return zip([
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
+    ['word/document.xml', '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + paragraphs + '<w:sectPr/></w:body></w:document>'],
+  ]);
+}
+function pdf(text: string): number[] {
+  const normalized = text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/•/g, '-').replace(/[^\x20-\x7e\n]/g, '?');
+  const lines: string[] = [];
+  for (const paragraph of normalized.split('\n')) {
+    let line = '';
+    for (let word of paragraph.split(/\s+/)) {
+      while (word.length > 78) { if (line) { lines.push(line); line = ''; } lines.push(word.slice(0, 78)); word = word.slice(78); }
+      if (line && (line + ' ' + word).length > 78) { lines.push(line); line = ''; }
+      line += (line && word ? ' ' : '') + word;
+    }
+    lines.push(line);
+  }
+  const pages: string[][] = []; for (let i = 0; i < lines.length; i += 48) pages.push(lines.slice(i, i + 48));
+  const objects: string[] = ['', '<< /Type /Catalog /Pages 2 0 R >>', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  const ids: number[] = [];
+  for (const page of pages) {
+    const id = objects.length; ids.push(id);
+    const stream = 'BT /F1 11 Tf 14 TL 48 790 Td\n' + page.map((line, i) => (i ? 'T* ' : '') + '(' + line.replace(/([\\()])/g, '\\$1') + ') Tj').join('\n') + '\nET';
+    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ' + (id + 1) + ' 0 R >>', '<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream');
+  }
+  objects[2] = '<< /Type /Pages /Count ' + ids.length + ' /Kids [' + ids.map(id => id + ' 0 R').join(' ') + '] >>';
+  let out = '%PDF-1.4\n'; const offsets = [0];
+  for (let i = 1; i < objects.length; i++) { offsets.push(out.length); out += i + ' 0 obj\n' + objects[i] + '\nendobj\n'; }
+  const xref = out.length; out += 'xref\n0 ' + objects.length + '\n0000000000 65535 f \n' + offsets.slice(1).map(n => String(n).padStart(10, '0') + ' 00000 n \n').join('') + 'trailer\n<< /Size ' + objects.length + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF';
+  return utf8(out);
+}
+export function createAssistantDocument(text: string, format: 'docx' | 'pdf'): AssistantFile {
+  const bytes = format === 'docx' ? word(text) : pdf(text);
+  return { name: 'Study-notes-' + Date.now() + '.' + format, mimeType: format === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/pdf', base64: bytesToBase64(bytes) };
+}

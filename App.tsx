@@ -10,10 +10,13 @@ import { syncSnapshots } from './src/lib/sync';
 import * as Location from 'expo-location';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import { Bell, CalendarDays, Check, ChevronLeft, ChevronRight, ListTodo, MapPin, MessageCircle, NotebookTabs, Upload, X, type LucideIcon } from 'lucide-react-native';
+import { Bell, CalendarDays, Check, ChevronLeft, ChevronRight, ListTodo, MapPin, MessageCircle, NotebookTabs, Sparkles, Upload, X, type LucideIcon } from 'lucide-react-native';
 import { StudyAssistant } from './src/components/StudyAssistant';
+import { DocumentReader, type ReaderFile } from './src/components/DocumentReader';
+import { AcademicCalendarEditor } from './src/components/AcademicCalendarEditor';
+import { storeAssistantFile, type AssistantFile } from './src/lib/assistantFiles';
 import { styles, ink, muted, blue, paper, line } from './src/styles';
-import type { Tab, Slot, Assignment, Note, Message, Reaction, MessageAttachment, Member, CalendarEvent, AppNotification } from './src/types';
+import type { Tab, Slot, Assignment, Note, Message, Reaction, MessageAttachment, Member, CalendarEvent, AcademicEvent, AppNotification } from './src/types';
 import { C, dayName, mins, localDateKey, distanceMeters } from './src/constants';
 import { TodayScreen } from './src/screens/TodayScreen';
 import { AttendanceScreen } from './src/screens/AttendanceScreen';
@@ -81,6 +84,9 @@ export default function App() {
   const [pendingAttachments, setPendingAttachments] = useState<DocumentPicker.DocumentPickerAsset[]>([]);
   const [reactions, setReactions] = useState<Reaction[]>([]);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [editingMessage, setEditingMessage] = useState<Message | null>(null);
+  const [editMessageText, setEditMessageText] = useState('');
+  const [messageActionBusy, setMessageActionBusy] = useState(false);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const [olderBusy, setOlderBusy] = useState(false);
   const [members, setMembers] = useState<Member[]>([]);
@@ -90,9 +96,14 @@ export default function App() {
   const [collapsedChannelGroups, setCollapsedChannelGroups] = useState<string[]>([]);
   const [channelQuery, setChannelQuery] = useState('');
   const [activeCourse, setActiveCourse] = useState<string | null>(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [readerFile, setReaderFile] = useState<ReaderFile | null>(null);
+  const [assistantCourse, setAssistantCourse] = useState<string | null>(null);
   const [resourceQuery, setResourceQuery] = useState('');
   const [verifiedResourcesOnly, setVerifiedResourcesOnly] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [academicEvents, setAcademicEvents] = useState<AcademicEvent[]>([]);
+  const [academicEditor, setAcademicEditor] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [calendarDay, setCalendarDay] = useState(() => localDateKey(new Date()));
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -190,6 +201,7 @@ export default function App() {
       void refreshMessages();
       void refreshMembers();
       live = live.on('postgres_changes', { event: '*', schema: 'public', table: 'cohort_messages', filter: 'cohort_id=eq.' + cohortId }, () => { void refreshMessages(); });
+      live = live.on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'cohort_messages' }, () => { void refreshMessages(); });
       live = live.on('postgres_changes', { event: '*', schema: 'public', table: 'cohort_message_reactions' }, () => { void refreshMessages(); });
       live = live.on('postgres_changes', { event: '*', schema: 'public', table: 'cohort_message_attachments', filter: 'cohort_id=eq.' + cohortId }, () => { void refreshMessages(); });
     } else if (tab === 'notes') {
@@ -198,6 +210,31 @@ export default function App() {
     live.subscribe();
     return () => { if (supabase) void supabase.removeChannel(live); };
   }, [sessionUserId, memberVerified, cohortId, tab, channel]);
+
+  useEffect(() => {
+    let active = true;
+    setAcademicEvents([]);
+    if (supabase && cohortId && memberVerified) {
+      void supabase.from('academic_events').select('id,title,event_date,description').eq('cohort_id', cohortId).order('event_date')
+        .then(({ data, error }) => { if (active && !error) setAcademicEvents(data || []); });
+    }
+    return () => { active = false; };
+  }, [cohortId, memberVerified]);
+
+  const addAcademicEvent = async (title: string, date: string, description: string) => {
+    if (!supabase || !cohortId || !sessionUserId || role !== 'Cohort admin') throw new Error('Cohort admin access is required.');
+    const { data, error } = await supabase.from('academic_events').insert({
+      cohort_id: cohortId, title, event_date: date, description, created_by: sessionUserId,
+    }).select('id,title,event_date,description').single();
+    if (error) throw error;
+    setAcademicEvents(current => [...current, data].sort((a, b) => a.event_date.localeCompare(b.event_date)));
+  };
+  const deleteAcademicEvent = async (id: string) => {
+    if (!supabase || role !== 'Cohort admin') throw new Error('Cohort admin access is required.');
+    const { error } = await supabase.from('academic_events').delete().eq('id', id).eq('cohort_id', cohortId);
+    if (error) throw error;
+    setAcademicEvents(current => current.filter(event => event.id !== id));
+  };
 
   const clockMinutes = now.getHours() * 60 + now.getMinutes();
   const todaySlots = useMemo(() => slots.filter(slot => slot.day === now.getDay() && slot.status !== 'Cancelled').sort((a, b) => mins(a.start) - mins(b.start)), [slots, now]);
@@ -230,8 +267,13 @@ export default function App() {
       const date = assignment.due.slice(0, 10);
       if (date.startsWith(year + '-' + String(month + 1).padStart(2, '0'))) events.push({ id: 'task:' + assignment.id, date, title: assignment.title, detail: assignment.course + ' · due date', kind: 'assignment' });
     }
+    for (const event of academicEvents) {
+      if (event.event_date.startsWith(year + '-' + String(month + 1).padStart(2, '0'))) {
+        events.push({ id: 'academic:' + event.id, date: event.event_date, title: event.title, detail: event.description || 'Academic calendar', kind: 'academic' });
+      }
+    }
     return events.sort((a, b) => a.date.localeCompare(b.date) || a.detail.localeCompare(b.detail));
-  }, [calendarMonth, slots, assignments]);
+  }, [calendarMonth, slots, assignments, academicEvents]);
 
   const calendarCells = useMemo(() => {
     const year = calendarMonth.getFullYear(), month = calendarMonth.getMonth();
@@ -373,10 +415,14 @@ export default function App() {
   };
 
   const openMessageAttachment = async (attachment: MessageAttachment) => {
-    if (!supabase) return;
-    const { data, error } = await supabase.storage.from('hub-attachments').createSignedUrl(attachment.storage_path, 3600);
-    if (error || !data?.signedUrl) { Alert.alert('Could not open attachment', error?.message || 'Try again when online.'); return; }
-    await Linking.openURL(data.signedUrl);
+    if (attachment.mime_type.startsWith('audio/') || attachment.mime_type.startsWith('video/')) {
+      if (!supabase) return;
+      const { data, error } = await supabase.storage.from('hub-attachments').createSignedUrl(attachment.storage_path, 3600);
+      if (error || !data?.signedUrl) { Alert.alert('Could not open media', error?.message || 'Try again.'); return; }
+      await Linking.openURL(data.signedUrl);
+      return;
+    }
+    setReaderFile({ name: attachment.file_name, mime: attachment.mime_type, path: attachment.storage_path, bucket: 'hub-attachments', cohortId });
   };
 
   const refreshNotes = async () => {
@@ -431,6 +477,59 @@ export default function App() {
     setChatBusy(false);
   };
 
+  const editMessage = (message: Message) => {
+    setEditMessageText(message.body); setEditingMessage(message);
+  };
+  const saveMessageEdit = async () => {
+    if (!supabase || !editingMessage || editingMessage.user_id !== sessionUserId || !editMessageText.trim()) return;
+    setMessageActionBusy(true);
+    try {
+      const { data, error } = await supabase.from('cohort_messages').update({ body: editMessageText.trim() })
+        .eq('id', editingMessage.id).eq('user_id', sessionUserId).select('id,body,edited_at').single();
+      if (error) throw error;
+      setMessages(current => current.map(m => m.id === data.id ? { ...m, body: data.body, edited_at: data.edited_at } : m));
+      setEditingMessage(null);
+    } catch (e: any) { Alert.alert('Could not edit message', e?.message || 'Try again.'); }
+    finally { setMessageActionBusy(false); }
+  };
+  const deleteMessage = (message: Message) => {
+    if (!supabase || message.user_id !== sessionUserId) return;
+    Alert.alert('Delete message?', 'This removes the message for everyone in the channel.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => { void (async () => {
+        if (!supabase) return;
+        try {
+          const { data: files, error: fileError } = await supabase.from('cohort_message_attachments').select('storage_path').eq('message_id', message.id);
+          if (fileError) throw fileError;
+          const { data, error } = await supabase.from('cohort_messages').delete().eq('id', message.id).eq('user_id', sessionUserId).select('id').single();
+          if (error || !data) throw error || new Error('Message could not be deleted.');
+          setMessages(current => current.filter(m => m.id !== message.id));
+          if (replyTo?.id === message.id) setReplyTo(null);
+          if (files?.length) {
+            const cleanup = await supabase.storage.from('hub-attachments').remove(files.map(f => f.storage_path));
+            if (cleanup.error) Alert.alert('Message deleted', 'The attachment file could not be removed from storage.');
+          }
+        } catch (e: any) { Alert.alert('Could not delete message', e?.message || 'Try again.'); }
+      })(); } },
+    ]);
+  };
+  const deleteNote = (note: Note) => {
+    if (!supabase || (note.uploaded_by !== sessionUserId && role !== 'Cohort admin')) return;
+    Alert.alert('Delete note?', 'This removes the note from the shared course folder.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => { void (async () => {
+        if (!supabase) return;
+        try {
+          const { data, error } = await supabase.from('course_notes').delete().eq('id', note.id).select('id').single();
+          if (error || !data) throw error || new Error('Note could not be deleted.');
+          setNotes(current => current.filter(n => n.id !== note.id));
+          const cleanup = await supabase.storage.from('course-notes').remove([note.storage_path]);
+          if (cleanup.error) Alert.alert('Note deleted', 'The file could not be removed from storage.');
+        } catch (e: any) { Alert.alert('Could not delete note', e?.message || 'Try again.'); }
+      })(); } },
+    ]);
+  };
+
   const verifyNote = async (note: Note) => {
     if (!supabase) return;
     const { error } = await supabase.from('course_notes').update({ verified: !note.verified }).eq('id', note.id);
@@ -439,10 +538,7 @@ export default function App() {
   };
 
   const openNote = async (note: Note) => {
-    if (!supabase) return;
-    const { data, error } = await supabase.storage.from('course-notes').createSignedUrl(note.storage_path, 3600);
-    if (error || !data?.signedUrl) { Alert.alert('Could not open file', error?.message || 'Try again when online.'); return; }
-    await Linking.openURL(data.signedUrl);
+    setReaderFile({ name: note.file_name, mime: note.mime_type, path: note.storage_path, bucket: 'course-notes', cohortId, courseKey: note.course_key });
   };
 
   const uploadNote = async () => {
@@ -475,6 +571,41 @@ export default function App() {
     } catch (error: any) {
       Alert.alert('Upload failed', error?.message || 'Check your connection and try again.');
     } finally { setUploadBusy(false); }
+  };
+
+  const saveAssistantNote = async (file: AssistantFile, course: string) => {
+    if (!supabase || !cohortId || !sessionUserId || !Object.prototype.hasOwnProperty.call(C, course)) throw new Error('Sign in and choose a course first.');
+    const stored = await storeAssistantFile(file, cohortId, sessionUserId, 'course-notes');
+    const { data, error } = await supabase.from('course_notes').insert({
+      cohort_id: cohortId, course_key: course, title: file.name.replace(/\.[^.]+$/, ''),
+      file_name: file.name, storage_path: stored.path, mime_type: file.mimeType, file_size: stored.size,
+      uploaded_by: sessionUserId, uploaded_by_name: user,
+    }).select('*').single();
+    if (error) { await supabase.storage.from('course-notes').remove([stored.path]); throw error; }
+    setNotes(current => [data as Note, ...current]);
+  };
+
+  const shareAssistantFile = async (file: AssistantFile, target: string, body: string) => {
+    if (!supabase || !cohortId || !sessionUserId) throw new Error('Sign in first.');
+    if (!['announcements', ...Object.keys(C), 'general-chat', 'exam-prep', 'assignments'].includes(target)) throw new Error('Choose a valid channel.');
+    if (target === 'announcements' && role === 'Student') throw new Error('Only reps and admins can post announcements.');
+    const stored = await storeAssistantFile(file, cohortId, sessionUserId, 'hub-attachments');
+    let messageId: string | null = null;
+    try {
+      const { data, error } = await supabase.from('cohort_messages').insert({ cohort_id: cohortId, user_id: sessionUserId, channel: target, body }).select('id').single();
+      if (error) throw error;
+      messageId = data.id;
+      const { error: attachmentError } = await supabase.from('cohort_message_attachments').insert({
+        message_id: messageId, cohort_id: cohortId, user_id: sessionUserId, file_name: file.name,
+        storage_path: stored.path, mime_type: file.mimeType, file_size: stored.size,
+      });
+      if (attachmentError) throw attachmentError;
+    } catch (error) {
+      if (messageId) await supabase.from('cohort_messages').delete().eq('id', messageId).eq('user_id', sessionUserId);
+      await supabase.storage.from('hub-attachments').remove([stored.path]);
+      throw error;
+    }
+    if (target === channel) await refreshMessages();
   };
 
   const changeMemberRole = async (member: Member, nextRole: Member['role']) => {
@@ -564,7 +695,7 @@ export default function App() {
 
   const renderPhase3Modals = () => <>
     <Modal visible={notificationsOpen} transparent animationType="fade" onRequestClose={() => setNotificationsOpen(false)}><View style={styles.phaseModalShade}><View style={styles.phaseModalCard}><View style={styles.phaseModalHeader}><View><Text style={styles.eyebrow}>ACADEMIC REMINDERS</Text><Text style={styles.sectionTitle}>Notifications</Text></View><Pressable accessibilityLabel="Close notifications" onPress={() => setNotificationsOpen(false)} style={styles.phaseCloseButton}><X size={19} color={ink} /></Pressable></View>{unreadNotifications.length > 0 && <Pressable onPress={() => setReadNotificationIds(current => [...new Set([...current, ...unreadNotifications.map(item => item.id)])].slice(-100))} style={styles.markReadButton}><Text style={styles.link}>Mark all as read</Text></Pressable>}<ScrollView style={styles.notificationList} showsVerticalScrollIndicator={false}>{appNotifications.length === 0 ? <View style={styles.card}><Bell size={22} color={blue} /><Text style={[styles.cardTitle, { marginTop: 10 }]}>You’re all caught up</Text><Text style={styles.muted}>Upcoming classes and assignment deadlines will appear here.</Text></View> : appNotifications.slice().reverse().map(item => { const isUnread = !readNotificationIds.includes(item.id); const Icon = item.target === 'schedule' ? CalendarDays : ListTodo; return <Pressable key={item.id} onPress={() => { setReadNotificationIds(current => current.includes(item.id) ? current : [...current, item.id].slice(-100)); setNotificationsOpen(false); setTab(item.target); }} style={[styles.notificationCard, isUnread && styles.notificationCardUnread]}><View style={styles.notificationIcon}><Icon size={18} color={blue} /></View><View style={{ flex: 1 }}><View style={styles.between}><Text style={styles.notificationTitle}>{item.title}</Text>{isUnread && <View style={styles.unreadDot} />}</View><Text style={styles.muted}>{item.detail}</Text></View></Pressable>; })}</ScrollView><Text style={styles.phaseModalFoot}>Reminders are generated from your timetable and saved tasks on this device.</Text></View></View></Modal>
-    <Modal visible={calendarOpen} transparent animationType="slide" onRequestClose={() => setCalendarOpen(false)}><View style={styles.phaseModalShade}><View style={[styles.phaseModalCard, styles.calendarModalCard]}><View style={styles.phaseModalHeader}><View><Text style={styles.eyebrow}>YOUR ACADEMIC SCHEDULE</Text><Text style={styles.sectionTitle}>Calendar</Text></View><Pressable accessibilityLabel="Close calendar" onPress={() => setCalendarOpen(false)} style={styles.phaseCloseButton}><X size={19} color={ink} /></Pressable></View><View style={styles.calendarMonthHeader}><Pressable accessibilityLabel="Previous month" onPress={() => { const month = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1); setCalendarMonth(month); setCalendarDay(localDateKey(month)); }} style={styles.calendarArrow}><ChevronLeft size={21} color={blue} /></Pressable><Text style={styles.calendarMonthTitle}>{calendarMonth.toLocaleDateString([], { month: 'long', year: 'numeric' })}</Text><Pressable accessibilityLabel="Next month" onPress={() => { const month = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1); setCalendarMonth(month); setCalendarDay(localDateKey(month)); }} style={styles.calendarArrow}><ChevronRight size={21} color={blue} /></Pressable></View><View style={styles.calendarGrid}>{['M','T','W','T','F','S','S'].map((day, index) => <View key={day + index} style={styles.calendarWeekday}><Text style={styles.calendarWeekdayText}>{day}</Text></View>)}{calendarCells.map((date, index) => { if (!date) return <View key={'empty-' + index} style={styles.calendarDateCell} />; const dateKey = localDateKey(date); const events = calendarEvents.filter(event => event.date === dateKey); const selected = dateKey === calendarDay; const today = dateKey === localDateKey(now); return <Pressable key={dateKey} onPress={() => setCalendarDay(dateKey)} style={[styles.calendarDateCell, selected && styles.calendarDateSelected, today && !selected && styles.calendarDateToday]}><Text style={[styles.calendarDateText, selected && styles.calendarDateTextSelected]}>{date.getDate()}</Text><View style={styles.calendarDots}>{events.slice(0, 3).map(event => <View key={event.id} style={[styles.calendarDot, { backgroundColor: event.kind === 'class' ? '#31577D' : '#E2A43B' }]} />)}</View></Pressable>; })}</View><View style={styles.calendarLegend}><View style={styles.inlineIconLabel}><View style={[styles.calendarDot, { backgroundColor: blue }]} /><Text style={styles.calendarLegendText}>Classes</Text></View><View style={styles.inlineIconLabel}><View style={[styles.calendarDot, { backgroundColor: '#E2A43B' }]} /><Text style={styles.calendarLegendText}>Due dates</Text></View></View><Text style={styles.calendarAgendaTitle}>{new Date(calendarDay + 'T00:00:00').toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</Text><ScrollView style={styles.calendarAgenda} showsVerticalScrollIndicator={false}>{selectedCalendarEvents.length === 0 ? <Text style={styles.muted}>No classes or assignment deadlines on this date.</Text> : selectedCalendarEvents.map(event => <Pressable key={event.id} onPress={() => { if (event.kind === 'class') setSelectedDay(new Date(event.date + 'T00:00:00').getDay()); setCalendarOpen(false); setTab(event.kind === 'class' ? 'schedule' : 'tasks'); }} style={styles.calendarEvent}><View style={[styles.calendarEventMark, { backgroundColor: event.kind === 'class' ? blue : '#E2A43B' }]} /><View style={{ flex: 1 }}><Text style={styles.calendarEventTitle}>{event.title}</Text><Text style={styles.muted}>{event.detail}</Text></View><ChevronRight size={17} color={muted} /></Pressable>)}</ScrollView><Text style={styles.phaseModalFoot}>Calendar shows scheduled classes and assignment dates currently saved in Cohort Hub.</Text></View></View></Modal>
+    <Modal visible={calendarOpen} transparent animationType="slide" onRequestClose={() => setCalendarOpen(false)}><View style={styles.phaseModalShade}><View style={[styles.phaseModalCard, styles.calendarModalCard]}><View style={styles.phaseModalHeader}><View><Text style={styles.eyebrow}>YOUR ACADEMIC SCHEDULE</Text><Text style={styles.sectionTitle}>Calendar</Text></View><Pressable accessibilityLabel="Close calendar" onPress={() => setCalendarOpen(false)} style={styles.phaseCloseButton}><X size={19} color={ink} /></Pressable></View><View style={styles.calendarMonthHeader}><Pressable accessibilityLabel="Previous month" onPress={() => { const month = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1); setCalendarMonth(month); setCalendarDay(localDateKey(month)); }} style={styles.calendarArrow}><ChevronLeft size={21} color={blue} /></Pressable><Text style={styles.calendarMonthTitle}>{calendarMonth.toLocaleDateString([], { month: 'long', year: 'numeric' })}</Text><Pressable accessibilityLabel="Next month" onPress={() => { const month = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1); setCalendarMonth(month); setCalendarDay(localDateKey(month)); }} style={styles.calendarArrow}><ChevronRight size={21} color={blue} /></Pressable></View><View style={styles.calendarGrid}>{['M','T','W','T','F','S','S'].map((day, index) => <View key={day + index} style={styles.calendarWeekday}><Text style={styles.calendarWeekdayText}>{day}</Text></View>)}{calendarCells.map((date, index) => { if (!date) return <View key={'empty-' + index} style={styles.calendarDateCell} />; const dateKey = localDateKey(date); const events = calendarEvents.filter(event => event.date === dateKey); const selected = dateKey === calendarDay; const today = dateKey === localDateKey(now); return <Pressable key={dateKey} onPress={() => setCalendarDay(dateKey)} style={[styles.calendarDateCell, selected && styles.calendarDateSelected, today && !selected && styles.calendarDateToday]}><Text style={[styles.calendarDateText, selected && styles.calendarDateTextSelected]}>{date.getDate()}</Text><View style={styles.calendarDots}>{events.slice(0, 3).map(event => <View key={event.id} style={[styles.calendarDot, { backgroundColor: event.kind === 'class' ? '#31577D' : '#E2A43B' }]} />)}</View></Pressable>; })}</View><View style={styles.calendarLegend}><View style={styles.inlineIconLabel}><View style={[styles.calendarDot, { backgroundColor: blue }]} /><Text style={styles.calendarLegendText}>Classes</Text></View><View style={styles.inlineIconLabel}><View style={[styles.calendarDot, { backgroundColor: '#E2A43B' }]} /><Text style={styles.calendarLegendText}>Due dates</Text></View></View><Text style={styles.calendarAgendaTitle}>{new Date(calendarDay + 'T00:00:00').toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</Text><ScrollView style={styles.calendarAgenda} showsVerticalScrollIndicator={false}>{selectedCalendarEvents.length === 0 ? <Text style={styles.muted}>No classes or assignment deadlines on this date.</Text> : selectedCalendarEvents.map(event => <Pressable key={event.id} onPress={() => { if (event.kind === 'class') setSelectedDay(new Date(event.date + 'T00:00:00').getDay()); if (event.kind !== 'academic') { setCalendarOpen(false); setTab(event.kind === 'class' ? 'schedule' : 'tasks'); } }} style={styles.calendarEvent}><View style={[styles.calendarEventMark, { backgroundColor: event.kind === 'class' ? blue : '#E2A43B' }]} /><View style={{ flex: 1 }}><Text style={styles.calendarEventTitle}>{event.title}</Text><Text style={styles.muted}>{event.detail}</Text></View><ChevronRight size={17} color={muted} /></Pressable>)}</ScrollView>{role === 'Cohort admin' && <Pressable onPress={() => { setCalendarOpen(false); setAcademicEditor(true); }} style={styles.calendarArrow}><Text style={styles.link}>Edit academic dates</Text></Pressable>}<Text style={styles.phaseModalFoot}>Calendar shows classes, deadlines and cohort academic events.</Text></View></View></Modal>
   </>;
 
   const title = tabs.find(t => t.key === tab)?.label || 'Today';
@@ -574,11 +705,11 @@ export default function App() {
       ? <AttendanceScreen todays={todays} now={now} clockMinutes={clockMinutes} role={role} locationBusy={locationBusy} getCheckin={getCheckin} onMarkAttendance={markAttendance} onEditGeofence={editGeofence} />
       : tab === 'tasks'
         ? <TasksScreen assignments={assignments} now={now} onToggle={assignment => setAssignments(items => items.map(item => item.id === assignment.id ? { ...item, done: !item.done } : item))} />
-        : <NotesScreen notes={notes} activeCourse={activeCourse} onSetActiveCourse={setActiveCourse} resourceQuery={resourceQuery} onSetResourceQuery={setResourceQuery} verifiedResourcesOnly={verifiedResourcesOnly} onSetVerifiedResourcesOnly={setVerifiedResourcesOnly} cohortId={cohortId} uploadBusy={uploadBusy} notesBusy={notesBusy} role={role} onUpload={() => void uploadNote()} onOpen={note => void openNote(note)} onVerify={note => void verifyNote(note)} />;
-  const hubScreen = <HubScreen channelRailWidth={channelRailWidth} role={role} members={members} membersOpen={membersOpen} onToggleMembers={() => setMembersOpen(open => !open)} onChangeMemberRole={inviteRoleOptions} channelsExpanded={channelsExpanded} onToggleChannels={() => setChannelsExpanded(open => !open)} channelSearchOpen={channelSearchOpen} onToggleChannelSearch={() => setChannelSearchOpen(open => !open)} channelQuery={channelQuery} onChangeChannelQuery={setChannelQuery} collapsedChannelGroups={collapsedChannelGroups} onToggleChannelGroup={name => setCollapsedChannelGroups(current => current.includes(name) ? current.filter(item => item !== name) : [...current, name])} channel={channel} onSelectChannel={value => { setChannel(value); setReplyTo(null); }} messages={messages} messageAttachments={messageAttachments} reactions={reactions} currentUserId={sessionUserId} chatBusy={chatBusy} hasOlderMessages={hasOlderMessages} olderBusy={olderBusy} onRefreshMessages={() => void refreshMessages()} onLoadOlderMessages={() => void loadOlderMessages()} onReply={setReplyTo} onReact={(message, emoji) => void toggleReaction(message, emoji)} onOpenAttachment={attachment => void openMessageAttachment(attachment)} />;
+        : <NotesScreen currentUserId={sessionUserId} onDelete={deleteNote} onAssistant={course => { setAssistantCourse(course); setAssistantOpen(true); }} notes={notes} activeCourse={activeCourse} onSetActiveCourse={setActiveCourse} resourceQuery={resourceQuery} onSetResourceQuery={setResourceQuery} verifiedResourcesOnly={verifiedResourcesOnly} onSetVerifiedResourcesOnly={setVerifiedResourcesOnly} cohortId={cohortId} uploadBusy={uploadBusy} notesBusy={notesBusy} role={role} onUpload={() => void uploadNote()} onOpen={note => void openNote(note)} onVerify={note => void verifyNote(note)} />;
+  const hubScreen = <HubScreen onEditMessage={editMessage} onDeleteMessage={deleteMessage} channelRailWidth={channelRailWidth} role={role} members={members} membersOpen={membersOpen} onToggleMembers={() => setMembersOpen(open => !open)} onChangeMemberRole={inviteRoleOptions} channelsExpanded={channelsExpanded} onToggleChannels={() => setChannelsExpanded(open => !open)} channelSearchOpen={channelSearchOpen} onToggleChannelSearch={() => setChannelSearchOpen(open => !open)} channelQuery={channelQuery} onChangeChannelQuery={setChannelQuery} collapsedChannelGroups={collapsedChannelGroups} onToggleChannelGroup={name => setCollapsedChannelGroups(current => current.includes(name) ? current.filter(item => item !== name) : [...current, name])} channel={channel} onSelectChannel={value => { setChannel(value); setReplyTo(null); }} messages={messages} messageAttachments={messageAttachments} reactions={reactions} currentUserId={sessionUserId} chatBusy={chatBusy} hasOlderMessages={hasOlderMessages} olderBusy={olderBusy} onRefreshMessages={() => void refreshMessages()} onLoadOlderMessages={() => void loadOlderMessages()} onReply={setReplyTo} onReact={(message, emoji) => void toggleReaction(message, emoji)} onOpenAttachment={attachment => void openMessageAttachment(attachment)} />;
   const hubComposer = <HubComposer blurTargetRef={blurTargetRef} keyboardVisible={keyboardVisible} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} pendingAttachments={pendingAttachments} onRemoveAttachment={index => setPendingAttachments(current => current.filter((_, item) => item !== index))} chatBusy={chatBusy} channel={channel} role={role} onPickAttachments={() => void pickMessageAttachments()} draft={draft} onChangeDraft={setDraft} onSendMessage={() => void sendMessage()} />;
   return <SafeAreaView style={styles.safe}><StatusBar barStyle="dark-content" /><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}><View style={styles.topbar}>
-    <View style={styles.brand}><Image source={require('./assets/brand-logo.png')} style={styles.brandMarkSmall} resizeMode="cover" /><View><Text style={styles.brandName}>cohort hub</Text><Text style={styles.brandSubtitle}>ACCRA TECHNICAL  ·  DIPLOMA IN IT</Text></View></View>
-    <View style={styles.topbarActions}><Pressable accessibilityLabel="Open reminders" onPress={() => setNotificationsOpen(true)} style={styles.notificationButton}><Bell size={20} color={ink} strokeWidth={2} />{unreadNotifications.length > 0 && <View style={styles.notificationBadge}><Text style={styles.notificationBadgeText}>{unreadNotifications.length > 9 ? '9+' : unreadNotifications.length}</Text></View>}</Pressable><Pressable accessibilityRole="button" accessibilityLabel="Open your profile" onPress={() => Alert.alert('Your profile', user + '\n' + role + '\n' + syncStatus, [{ text: 'Sign out', style: 'destructive', onPress: signOut }, { text: 'Done' }])} style={styles.avatarShell}><View style={styles.avatar}><Text style={styles.avatarText}>{user.slice(0, 1).toUpperCase()}</Text></View></Pressable></View>
-  </View><BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>{tab === 'hub' ? hubScreen : <ScrollView key={tab} contentContainerStyle={[styles.content, { paddingBottom: 98 }]} showsVerticalScrollIndicator={false}>{tab !== 'schedule' && <Text style={styles.hiddenTitle}>{title}</Text>}{screen}</ScrollView>}</BlurTargetView>{tab === 'hub' && hubComposer}{!keyboardVisible && <View style={styles.glassNavShadow}><BlurView blurTarget={blurTargetRef} blurMethod="dimezisBlurView" intensity={45} tint="light" style={styles.glassNav} onLayout={event => setNavWidth(event.nativeEvent.layout.width)}><LinearGradient pointerEvents="none" colors={['rgba(235,245,255,0.16)', 'rgba(154,188,222,0.08)', 'rgba(240,247,255,0.12)']} start={{ x: 0.15, y: 0 }} end={{ x: 0.85, y: 1 }} style={StyleSheet.absoluteFill} /><View pointerEvents="none" style={styles.glassRefraction} /><Animated.View pointerEvents="none" style={[styles.navActiveCapsule, { width: navCellWidth, transform: [{ translateX: navTranslateX }] }]}><View style={styles.activeCapsuleClip}><LinearGradient pointerEvents="none" colors={['rgba(255,255,255,0.88)', 'rgba(248,251,255,0.68)', 'rgba(218,228,240,0.48)', 'rgba(180,198,220,0.34)']} locations={[0, 0.22, 0.68, 1]} start={{ x: 0.05, y: 0 }} end={{ x: 0.92, y: 1 }} style={StyleSheet.absoluteFill} /><LinearGradient pointerEvents="none" colors={['rgba(255,255,255,0.28)', 'rgba(255,255,255,0.03)', 'rgba(121,164,208,0.16)']} start={{ x: 0.15, y: 0 }} end={{ x: 0.95, y: 1 }} style={StyleSheet.absoluteFill} /></View></Animated.View>{tabs.map(t => { const Icon = t.icon; const active = tab === t.key; return <Pressable key={t.key} accessibilityRole="tab" accessibilityLabel={t.label} accessibilityState={{ selected: active }} onPress={() => setTab(t.key)} style={styles.navItem}><View style={styles.navIconWrap}><Icon size={active ? 23 : 22} color={active ? '#1C2630' : '#52677A'} strokeWidth={active ? 2.25 : 1.9} /></View><Text style={[styles.navLabel, active && styles.navLabelOn]}>{t.label}</Text></Pressable>; })}</BlurView></View>}{renderPhase3Modals()}<Modal visible={!!editingSlot} transparent animationType="slide" onRequestClose={() => setEditingSlot(null)}><View style={styles.modalShade}><View style={styles.modalCard}><Text style={styles.sectionTitle}>Set room location</Text><Text style={[styles.muted, { marginTop: 5, marginBottom: 14 }]}>{editingSlot?.course} · {editingSlot?.room}. Attendance check-in stays disabled until this lecture room has coordinates.</Text><Text style={styles.fieldLabel}>Latitude</Text><TextInput value={roomLat} onChangeText={setRoomLat} keyboardType="decimal-pad" placeholder="e.g. 40.7128" style={styles.formInput} /><Text style={styles.fieldLabel}>Longitude</Text><TextInput value={roomLon} onChangeText={setRoomLon} keyboardType="decimal-pad" placeholder="e.g. -74.0060" style={styles.formInput} /><Text style={styles.fieldLabel}>Allowed radius (meters)</Text><TextInput value={roomRadius} onChangeText={setRoomRadius} keyboardType="number-pad" placeholder="100" style={styles.formInput} /><View style={styles.modalActions}><Pressable onPress={() => setEditingSlot(null)} style={styles.cancelButton}><Text style={styles.cancelText}>Cancel</Text></Pressable><Pressable onPress={() => { const lat = Number(roomLat), lon = Number(roomLon), r = Number(roomRadius); if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180 || !Number.isFinite(r) || r < 30 || r > 1000) { Alert.alert('Check the values', 'Use valid coordinates and a radius between 30 and 1,000 meters.'); return; } const id = editingSlot!.id; setSlots(xs => xs.map(s => s.id === id ? { ...s, lat, lon, radiusM: r } : s)); setEditingSlot(null); }} style={styles.joinButton}><Text style={styles.joinButtonText}>Save location</Text></Pressable></View></View></View></Modal></KeyboardAvoidingView></SafeAreaView>;
+    <View style={styles.brand} accessible accessibilityLabel="Cohort Hub"><Image source={require('./assets/brand-logo.png')} style={{ width: 40, height: 40, borderRadius: 12 }} resizeMode="cover" /></View>
+    <View style={styles.topbarActions}><Pressable accessibilityRole="button" accessibilityLabel="Open study assistant" onPress={() => { setAssistantCourse(null); setAssistantOpen(true); }} style={styles.notificationButton}><Sparkles size={20} color={ink} /></Pressable><Pressable accessibilityLabel="Open reminders" onPress={() => setNotificationsOpen(true)} style={styles.notificationButton}><Bell size={20} color={ink} strokeWidth={2} />{unreadNotifications.length > 0 && <View style={styles.notificationBadge}><Text style={styles.notificationBadgeText}>{unreadNotifications.length > 9 ? '9+' : unreadNotifications.length}</Text></View>}</Pressable><Pressable accessibilityRole="button" accessibilityLabel="Open your profile" onPress={() => Alert.alert('Your profile', user + '\n' + role + '\n' + syncStatus, [{ text: 'Sign out', style: 'destructive', onPress: signOut }, { text: 'Done' }])} style={styles.avatarShell}><View style={styles.avatar}><Text style={styles.avatarText}>{user.slice(0, 1).toUpperCase()}</Text></View></Pressable></View>
+  </View><BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>{tab === 'hub' ? hubScreen : <ScrollView key={tab} contentContainerStyle={[styles.content, { paddingBottom: 98 }]} showsVerticalScrollIndicator={false}>{tab !== 'schedule' && <Text style={styles.hiddenTitle}>{title}</Text>}{screen}</ScrollView>}</BlurTargetView>{tab === 'hub' && hubComposer}{!keyboardVisible && <View style={styles.glassNavShadow}><BlurView blurTarget={blurTargetRef} blurMethod="dimezisBlurView" intensity={45} tint="light" style={styles.glassNav} onLayout={event => setNavWidth(event.nativeEvent.layout.width)}><LinearGradient pointerEvents="none" colors={['rgba(235,245,255,0.16)', 'rgba(154,188,222,0.08)', 'rgba(240,247,255,0.12)']} start={{ x: 0.15, y: 0 }} end={{ x: 0.85, y: 1 }} style={StyleSheet.absoluteFill} /><View pointerEvents="none" style={styles.glassRefraction} /><Animated.View pointerEvents="none" style={[styles.navActiveCapsule, { width: navCellWidth, transform: [{ translateX: navTranslateX }] }]}><View style={styles.activeCapsuleClip}><LinearGradient pointerEvents="none" colors={['rgba(255,255,255,0.88)', 'rgba(248,251,255,0.68)', 'rgba(218,228,240,0.48)', 'rgba(180,198,220,0.34)']} locations={[0, 0.22, 0.68, 1]} start={{ x: 0.05, y: 0 }} end={{ x: 0.92, y: 1 }} style={StyleSheet.absoluteFill} /><LinearGradient pointerEvents="none" colors={['rgba(255,255,255,0.28)', 'rgba(255,255,255,0.03)', 'rgba(121,164,208,0.16)']} start={{ x: 0.15, y: 0 }} end={{ x: 0.95, y: 1 }} style={StyleSheet.absoluteFill} /></View></Animated.View>{tabs.map(t => { const Icon = t.icon; const active = tab === t.key; return <Pressable key={t.key} accessibilityRole="tab" accessibilityLabel={t.label} accessibilityState={{ selected: active }} onPress={() => setTab(t.key)} style={styles.navItem}><View style={styles.navIconWrap}><Icon size={active ? 23 : 22} color={active ? '#1C2630' : '#52677A'} strokeWidth={active ? 2.25 : 1.9} /></View><Text style={[styles.navLabel, active && styles.navLabelOn]}>{t.label}</Text></Pressable>; })}</BlurView></View>}{renderPhase3Modals()}<DocumentReader file={readerFile} userId={sessionUserId} onClose={() => setReaderFile(null)} onSaveCopy={file => readerFile?.courseKey ? saveAssistantNote(file, readerFile.courseKey) : Promise.reject(new Error("No course selected"))} /><Modal visible={!!editingMessage} transparent animationType="slide" onRequestClose={() => setEditingMessage(null)}><View style={styles.modalShade}><View style={styles.modalCard}><Text style={styles.sectionTitle}>Edit message</Text><TextInput multiline maxLength={2000} value={editMessageText} onChangeText={setEditMessageText} style={[styles.formInput, { height: 100 }]} /><View style={styles.modalActions}><Pressable onPress={() => setEditingMessage(null)} style={styles.cancelButton}><Text style={styles.cancelText}>Cancel</Text></Pressable><Pressable disabled={messageActionBusy || !editMessageText.trim()} onPress={() => void saveMessageEdit()} style={styles.joinButton}><Text style={styles.joinButtonText}>{messageActionBusy ? 'Saving…' : 'Save changes'}</Text></Pressable></View></View></View></Modal><AcademicCalendarEditor visible={academicEditor} onClose={() => setAcademicEditor(false)} events={academicEvents} onAdd={addAcademicEvent} onDelete={deleteAcademicEvent} /><StudyAssistant key={sessionUserId} visible={assistantOpen} onClose={() => setAssistantOpen(false)} courseKey={assistantCourse} cohortId={cohortId} role={role} slots={slots} assignments={assignments} academicEvents={academicEvents} onSave={saveAssistantNote} onShare={shareAssistantFile} /><Modal visible={!!editingSlot} transparent animationType="slide" onRequestClose={() => setEditingSlot(null)}><View style={styles.modalShade}><View style={styles.modalCard}><Text style={styles.sectionTitle}>Set room location</Text><Text style={[styles.muted, { marginTop: 5, marginBottom: 14 }]}>{editingSlot?.course} · {editingSlot?.room}. Attendance check-in stays disabled until this lecture room has coordinates.</Text><Text style={styles.fieldLabel}>Latitude</Text><TextInput value={roomLat} onChangeText={setRoomLat} keyboardType="decimal-pad" placeholder="e.g. 40.7128" style={styles.formInput} /><Text style={styles.fieldLabel}>Longitude</Text><TextInput value={roomLon} onChangeText={setRoomLon} keyboardType="decimal-pad" placeholder="e.g. -74.0060" style={styles.formInput} /><Text style={styles.fieldLabel}>Allowed radius (meters)</Text><TextInput value={roomRadius} onChangeText={setRoomRadius} keyboardType="number-pad" placeholder="100" style={styles.formInput} /><View style={styles.modalActions}><Pressable onPress={() => setEditingSlot(null)} style={styles.cancelButton}><Text style={styles.cancelText}>Cancel</Text></Pressable><Pressable onPress={() => { const lat = Number(roomLat), lon = Number(roomLon), r = Number(roomRadius); if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180 || !Number.isFinite(r) || r < 30 || r > 1000) { Alert.alert('Check the values', 'Use valid coordinates and a radius between 30 and 1,000 meters.'); return; } const id = editingSlot!.id; setSlots(xs => xs.map(s => s.id === id ? { ...s, lat, lon, radiusM: r } : s)); setEditingSlot(null); }} style={styles.joinButton}><Text style={styles.joinButtonText}>Save location</Text></Pressable></View></View></View></Modal></KeyboardAvoidingView></SafeAreaView>;
 }

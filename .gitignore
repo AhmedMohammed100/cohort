@@ -1,4 +1,6 @@
 node_modules/
+node_modules.backup-*/
+supabase/.temp/
 .expo/
 dist/
 web-build/

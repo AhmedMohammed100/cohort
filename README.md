@@ -68,6 +68,36 @@ The assistant runs through a Supabase Edge Function so the AI provider key stays
 
 The mobile app only needs the existing Supabase URL and publishable key in `.env`. Never put the Gemini key in `.env`, any `EXPO_PUBLIC_` variable, or GitHub. The assistant requires an internet connection and is unavailable until the Edge Function and secret are configured.
 
+### Assistant integrations
+
+Open the assistant from the sparkle button in the header or from a course folder. Ask about the weekly timetable, personal tasks or academic events entered in Cohort Hub. Cohort admins can add and remove academic dates from Today → Month → Edit academic dates.
+
+Attach a PDF, DOCX, text file or JPEG, PNG or WebP image up to 4 MB for analysis. Choose Image to request a generated image. On an answer, choose Word or PDF, then select a course folder or Hub channel and confirm sharing. Generated images can also be shared. Shared files are visible to cohort members. Posting to Announcements requires a rep or admin role.
+
+Apply `supabase/migrations/0006_academic_events.sql` in the Supabase SQL Editor if you have not already, then redeploy with `npx supabase functions deploy study-assistant`. Restart the app after updating. The calendar contains dates entered by your cohort and does not automatically import the university's official calendar.
+
+Text requests send the question, selected attachment, recent assistant conversation, timetable, tasks and academic events to Gemini. Image mode sends only the description to Cloudflare Workers AI using FLUX.1 Schnell. Assistant conversations are held in memory for the current app session. Review generated content before sharing.
+
+#### Enable image generation
+
+1. Create a Cloudflare account and open **Workers AI** in the dashboard. Select **Use REST API** and create a Workers AI API token. Copy the account ID and token.
+2. In Supabase **Edge Functions → Secrets**, add `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` with those values. Keep the existing `GEMINI_API_KEY`.
+3. Run `npx supabase functions deploy study-assistant` from the project folder, then restart Expo.
+
+Cloudflare Workers Free includes a shared daily allocation of 10,000 Neurons. Requests stop when the free allocation is exhausted. Paid plans may incur charges. See the [Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) and [REST API setup](https://developers.cloudflare.com/workers-ai/get-started/rest-api/) guides. Keep tokens in Supabase secrets.
+
+### Message and note management
+
+Hold your own Hub message to edit or delete it. Edited messages show an Edited label. Note uploaders and cohort admins can delete shared notes from their course folders. The collapsed channel rail uses course and study-group icons.
+
+Apply `supabase/migrations/0007_message_note_actions.sql` in the Supabase SQL Editor before using these actions. The migration adds the edit timestamp and permissions for message edits and note deletion.
+
+### In-app document reader
+
+Open notes with **Read** or tap a Hub attachment. The reader displays images and extracts text from PDF, DOCX, PPTX and TXT files. Text can be resized, edited as a personal copy and saved on the device. Private annotations are stored on the device. Edited course documents can be shared as a new Word file in the original course folder.
+
+Deploy the reader function from the project folder with `npx supabase functions deploy document-reader`. PDF and Office text extraction requires an internet connection. The reader accepts files up to 20 MB and PDFs up to 150 pages. It does not preserve complex page layouts, render scanned PDF pages or support legacy DOC/PPT files. Convert these to a text-based PDF or DOCX/PPTX first. Audio and video still open externally.
+
 ## Offline data and sync
 
 Each student's app snapshot is cached in persistent SQLite on the phone. Changes enter a SQLite outbox and sync to that student's Supabase account when a connection is available. The queue retries after network recovery and when the app returns to the foreground. This syncs each student's personal snapshots; shared chat and course notes are stored separately in cohort-scoped Supabase tables and private file storage.
