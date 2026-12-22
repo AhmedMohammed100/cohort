@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
-import { ArrowUpRight, CircleCheck, FileText, FolderOpen, Search, Sparkles, Trash2, Upload } from 'lucide-react-native';
+import { ArrowUpRight, CircleCheck, FileText, FolderOpen, PenLine, Search, Sparkles, Trash2, Upload } from 'lucide-react-native';
 import { ActionButton } from '../components/ActionButton';
 import { LinearGradient } from 'expo-linear-gradient';
 import { C, folderPalette } from '../constants';
@@ -15,9 +15,10 @@ type Props = {
   cohortId: string; uploadBusy: boolean; notesBusy: boolean; role: Role;
   onUpload: () => void; onOpen: (note: Note) => void; onVerify: (note: Note) => void; onAssistant: (course: string) => void;
   currentUserId: string; onDelete: (note: Note) => void;
+  onCompose: () => void;
 };
 
-export function NotesScreen({ notes, activeCourse, onSetActiveCourse, resourceQuery, onSetResourceQuery, verifiedResourcesOnly, onSetVerifiedResourcesOnly, uploadBusy, notesBusy, role, onUpload, onOpen, onVerify, onAssistant, currentUserId, onDelete }: Props) {
+export function NotesScreen({ notes, activeCourse, onSetActiveCourse, resourceQuery, onSetResourceQuery, verifiedResourcesOnly, onSetVerifiedResourcesOnly, uploadBusy, notesBusy, role, onUpload, onOpen, onVerify, onAssistant, currentUserId, onDelete, onCompose }: Props) {
   const query = resourceQuery.trim().toLowerCase();
   const visibleCourses = Object.keys(C).filter(course => !query || course.toLowerCase().includes(query) || C[course as keyof typeof C].toLowerCase().includes(query) || notes.some(note => note.course_key === course && (note.title.toLowerCase().includes(query) || note.file_name.toLowerCase().includes(query))));
   if (!activeCourse) return <>
@@ -39,6 +40,7 @@ export function NotesScreen({ notes, activeCourse, onSetActiveCourse, resourceQu
     <View style={styles.intro}><Pressable onPress={() => onSetActiveCourse(null)}><Text style={styles.link}>‹  All courses</Text></Pressable><Text style={styles.eyebrow}>{activeCourse}</Text><Text style={styles.pageTitle}>{C[activeCourse as keyof typeof C]}</Text><Text style={styles.muted}>Files in this course folder are shared with your cohort.</Text></View>
     <View style={styles.resourceSearch}><Search size={18} color="#6F7E8D" /><TextInput value={resourceQuery} onChangeText={onSetResourceQuery} placeholder="Search notes in this folder" placeholderTextColor="#8895A3" style={styles.resourceSearchInput} /></View>
     <Pressable accessibilityRole="button" onPress={() => onAssistant(activeCourse)} style={styles.resourceFilter}><Sparkles size={16} color={blue} /><Text style={styles.resourceFilterText}>Study assistant</Text></Pressable>
+    <Pressable accessibilityRole="button" onPress={onCompose} style={styles.resourceFilter}><PenLine size={16} color={blue} /><Text style={styles.resourceFilterText}>Compose document</Text></Pressable>
     <Pressable accessibilityRole="button" onPress={() => onSetVerifiedResourcesOnly(value => !value)} style={[styles.resourceFilter, verifiedResourcesOnly && styles.resourceFilterOn]}><CircleCheck size={15} color={verifiedResourcesOnly ? 'white' : blue} /><Text style={[styles.resourceFilterText, verifiedResourcesOnly && { color: 'white' }]}>{verifiedResourcesOnly ? 'Showing reviewed only' : 'Filter reviewed notes'}</Text></Pressable>
     <View style={styles.between}><Text style={styles.sectionTitle}>Course notes</Text><Pressable disabled={uploadBusy} onPress={onUpload} style={styles.sendButton}><View style={styles.inlineIconLabel}><Upload size={15} color="white" /><Text style={styles.buttonText}>{uploadBusy ? 'Uploading…' : 'Upload'}</Text></View></Pressable></View>
     <Text style={[styles.muted, { marginBottom: 12 }]}>PDF, Word, PowerPoint, text, JPG or PNG · up to 20 MB</Text>

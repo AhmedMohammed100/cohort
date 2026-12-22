@@ -98,6 +98,12 @@ Open notes with **Read** or tap a Hub attachment. The reader displays images and
 
 Deploy the reader function from the project folder with `npx supabase functions deploy document-reader`. PDF and Office text extraction requires an internet connection. The reader accepts files up to 20 MB and PDFs up to 150 pages. It does not preserve complex page layouts, render scanned PDF pages or support legacy DOC/PPT files. Convert these to a text-based PDF or DOCX/PPTX first. Audio and video still open externally.
 
+### Compose documents
+
+Open a course folder in Notes and choose **Compose document**. Select text or choose formatting before typing. The toolbar supports bold, italic, underline, font family, font size and three heading sizes. **Preview styles** shows the formatting. Drafts are saved on the device.
+
+Choose Word or PDF, select a course folder or Hub channel, then confirm sharing. Announcement posting remains limited to reps and admins. PDF export uses built-in fonts and replaces characters outside its supported character set. Word retains Unicode text.
+
 ## Offline data and sync
 
 Each student's app snapshot is cached in persistent SQLite on the phone. Changes enter a SQLite outbox and sync to that student's Supabase account when a connection is available. The queue retries after network recovery and when the app returns to the foreground. This syncs each student's personal snapshots; shared chat and course notes are stored separately in cohort-scoped Supabase tables and private file storage.
