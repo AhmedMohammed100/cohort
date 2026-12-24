@@ -13,6 +13,26 @@ const headers = {
 const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers });
 const decodeXml = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 const xmlText = s => decodeXml(s.replace(/<\/(?:w:p|a:p)>/g, '\n').replace(/<[^>]+>/g, '')).trim();
+function wordRuns(xml) {
+  const runs = [];
+  const paragraphs = [...xml.matchAll(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g)];
+  const defaults = { font: 'Arial', size: 12, bold: false, italic: false, underline: false, heading: 0 };
+  paragraphs.forEach((paragraph, index) => {
+    if (index) runs.push({ text: '\n', format: defaults });
+    const heading = Number(paragraph[0].match(/w:pStyle[^>]*w:val="Heading([1-3])"/i)?.[1] || 0);
+    for (const run of paragraph[0].matchAll(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g)) {
+      const body = run[0], font = body.match(/w:rFonts[^>]*w:ascii="([^"]+)"/)?.[1];
+      const size = Number(body.match(/w:sz\s+w:val="(\d+)"/)?.[1] || 24) / 2;
+      const format = { ...defaults, font: font === 'Georgia' || font === 'Courier New' ? font : 'Arial', size, heading,
+        bold: /<w:b\s*\/>|<w:b\s+w:val="(?:1|true)"/.test(body),
+        italic: /<w:i\s*\/>|<w:i\s+w:val="(?:1|true)"/.test(body),
+        underline: /<w:u\s+w:val="(?!none)[^"]+"/.test(body) };
+      const text = [...body.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map(m => decodeXml(m[1])).join('');
+      if (text) runs.push({ text, format });
+    }
+  });
+  return runs;
+}
 
 Deno.serve(async request => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers });
@@ -36,6 +56,15 @@ Deno.serve(async request => {
     const mime = file.type.split(';')[0];
     const ext = path.split('.').pop()?.toLowerCase();
     if (mime === 'application/pdf' || ext === 'pdf') {
+      // Cohort generated PDFs include the original formatting as a PDF comment.
+      const tail = new TextDecoder().decode(bytes.slice(-1000000));
+      const metadata = tail.match(/%COHORT_FORMAT:([A-Za-z0-9+/=]+)/);
+      if (metadata) {
+        try {
+          const runs = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(metadata[1]), c => c.charCodeAt(0))));
+          if (Array.isArray(runs) && runs.every(r => typeof r.text === 'string' && r.format)) return reply({ runs, pages: [runs.map(r => r.text).join('')] });
+        } catch { /* Continue with PDF text extraction. */ }
+      }
       const pdf = await getDocumentProxy(bytes);
       try {
         if (pdf.numPages > 150) return reply({ error: 'Reader supports PDFs up to 150 pages.' }, 400);
@@ -44,7 +73,17 @@ Deno.serve(async request => {
       } finally { await pdf.loadingTask.destroy(); }
     }
     if (ext === 'docx' || ext === 'pptx' || mime.includes('openxmlformats')) {
-      const files = unzipSync(bytes, { filter: f => f.originalSize <= 4000000 && (f.name === 'word/document.xml' || /^ppt\/slides\/slide\d+\.xml$/.test(f.name)) });
+      const files = unzipSync(bytes, { filter: f => f.originalSize <= 4000000 && (f.name === 'cohort-format.json' || f.name === 'word/document.xml' || /^ppt\/slides\/slide\d+\.xml$/.test(f.name)) });
+      if (files['cohort-format.json']) {
+        try {
+          const runs = JSON.parse(strFromU8(files['cohort-format.json']));
+          if (Array.isArray(runs) && runs.every(r => typeof r.text === 'string' && r.format)) return reply({ runs, pages: [runs.map(r => r.text).join('')] });
+        } catch { /* Continue with document text extraction. */ }
+      }
+      if (files['word/document.xml']) {
+        const runs = wordRuns(strFromU8(files['word/document.xml']));
+        if (runs.length) return reply({ runs, pages: [runs.map(r => r.text).join('')] });
+      }
       const names = Object.keys(files).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
       if (!names.length) return reply({ error: 'No readable text found in this document.' }, 400);
       return reply({ pages: names.slice(0, 150).map(n => xmlText(strFromU8(files[n])).slice(0, 100000)) });

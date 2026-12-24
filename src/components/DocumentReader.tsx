@@ -3,7 +3,7 @@ import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Modal, Platform,
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Check, ChevronLeft, ChevronRight, Minus, Pencil, Plus, StickyNote, X } from 'lucide-react-native';
 import { supabase } from '../lib/supabase';
-import { createAssistantDocument } from '../lib/assistantDocuments';
+import { createAssistantDocument, createFormattedDocument, type TextRun } from '../lib/assistantDocuments';
 import type { AssistantFile } from '../lib/assistantFiles';
 
 export type ReaderFile = { name: string; mime: string; path: string; bucket: 'course-notes' | 'hub-attachments'; cohortId: string; courseKey?: string };
@@ -11,6 +11,7 @@ type Props = { file: ReaderFile | null; userId: string; onClose: () => void; onS
 
 export function DocumentReader({ file, userId, onClose, onSaveCopy }: Props) {
   const [pages, setPages] = useState<string[]>([]);
+  const [runs, setRuns] = useState<TextRun[]>([]);
   const [image, setImage] = useState('');
   const [page, setPage] = useState(0);
   const [size, setSize] = useState(16);
@@ -24,12 +25,12 @@ export function DocumentReader({ file, userId, onClose, onSaveCopy }: Props) {
   useEffect(() => {
     if (!file || !supabase) return;
     let active = true;
-    setPages([]); setImage(''); setPage(0); setError(''); setEditing(false); setShowNote(false); setAnnotation(''); setSaved(false); setLoading(true);
+    setPages([]); setRuns([]); setImage(''); setPage(0); setError(''); setEditing(false); setShowNote(false); setAnnotation(''); setSaved(false); setLoading(true);
     const load = async () => {
       const local = await AsyncStorage.getItem(key).catch(() => null);
       const stored = local ? JSON.parse(local) : null;
       if (active && stored) { setAnnotation(stored.annotation || ''); setSaved(true); }
-      if (Array.isArray(stored?.pages) && stored.pages.length) { if (active) setPages(stored.pages); return; }
+      if (Array.isArray(stored?.pages) && stored.pages.length) { if (active) { setPages(stored.pages); setRuns(stored.runs || []); } return; }
       if (file.mime.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
         const { data, error: e } = await supabase!.storage.from(file.bucket).createSignedUrl(file.path, 3600);
         if (e || !data?.signedUrl) throw e || new Error('Image unavailable.');
@@ -38,7 +39,7 @@ export function DocumentReader({ file, userId, onClose, onSaveCopy }: Props) {
         const { data, error: e } = await supabase!.functions.invoke('document-reader', { body: { bucket: file.bucket, path: file.path, cohortId: file.cohortId } });
         if (e) throw e;
         if (!Array.isArray(data?.pages) || !data.pages.length) throw new Error('No readable text found. Scanned PDFs need OCR.');
-        if (active) setPages(Array.isArray(stored?.pages) ? stored.pages : data.pages);
+        if (active) { setPages(Array.isArray(stored?.pages) ? stored.pages : data.pages); setRuns(Array.isArray(data.runs) ? data.runs : []); }
       }
     };
     void load().catch((e: any) => { if (active) setError(e?.message || 'Could not open document. Check your connection and reader setup.'); })
@@ -46,7 +47,7 @@ export function DocumentReader({ file, userId, onClose, onSaveCopy }: Props) {
     return () => { active = false; };
   }, [file, key]);
   const saveLocal = async () => {
-    try { await AsyncStorage.setItem(key, JSON.stringify({ pages, annotation })); setSaved(true); setEditing(false); setShowNote(false); }
+    try { await AsyncStorage.setItem(key, JSON.stringify({ pages, runs, annotation })); setSaved(true); setEditing(false); setShowNote(false); }
     catch { Alert.alert('Could not save', 'Check device storage and try again.'); }
   };
   const saveCopy = () => {
@@ -54,7 +55,7 @@ export function DocumentReader({ file, userId, onClose, onSaveCopy }: Props) {
     Alert.alert('Share edited copy?', 'Create a new Word file in the original course folder?', [
       { text: 'Cancel', style: 'cancel' },
       ...(file.courseKey ? [{ text: 'Share copy', onPress: () => {
-        const doc = createAssistantDocument(pages.join('\n\n'), 'docx');
+        const doc = runs.length ? createFormattedDocument(runs, file.name.replace(/\.[^.]+$/, ''), 'docx') : createAssistantDocument(pages.join('\n\n'), 'docx');
         doc.name = file.name.replace(/\.[^.]+$/, '') + '-edited.docx';
         void onSaveCopy(doc).then(() => Alert.alert('Copy shared', 'The edited Word copy was added to the course folder.')).catch((e: any) => Alert.alert('Could not share', e?.message));
       } }] : []),
@@ -71,8 +72,11 @@ export function DocumentReader({ file, userId, onClose, onSaveCopy }: Props) {
       {showNote && <View style={s.note}><TextInput multiline value={annotation} onChangeText={setAnnotation} placeholder="Your private annotation" style={s.input} /><Pressable style={s.button} onPress={() => void saveLocal()}><Text style={s.label}>Save note</Text></Pressable></View>}
       {loading ? <ActivityIndicator /> : error ? <Text style={s.text}>{error}</Text> : <ScrollView style={s.paper} contentContainerStyle={{ padding: 16 }}>
         {image ? <Image source={{ uri: image }} resizeMode="contain" style={{ width: '100%', height: 440 }} /> : editing ?
-          <TextInput multiline value={pages[page] || ''} onChangeText={value => setPages(current => current.map((p, i) => i === page ? value : p))} style={[s.input, { fontSize: size, minHeight: 200 }]} /> :
-          <Text selectable style={[s.text, { fontSize: size, lineHeight: size * 1.5 }]}>{pages[page] || 'No text on this page. It may be a scanned image.'}</Text>}
+          <TextInput multiline value={pages[page] || ''} onChangeText={value => { setPages(current => current.map((p, i) => i === page ? value : p)); setRuns([]); }} style={[s.input, { fontSize: size, minHeight: 200 }]} /> :
+          runs.length > 0 ? <Text selectable style={s.text}>{runs.map((run, i) => {
+            const f = run.format;
+            return <Text key={i} style={{ fontFamily: f.font === 'Courier New' ? (Platform.OS === 'ios' ? 'Courier New' : 'monospace') : f.font === 'Georgia' ? (Platform.OS === 'ios' ? 'Georgia' : 'serif') : (Platform.OS === 'ios' ? 'Arial' : 'sans-serif'), fontSize: (f.heading ? [12, 24, 18, 14][f.heading] : f.size) * size / 16, fontWeight: f.bold || f.heading ? '700' : '400', fontStyle: f.italic ? 'italic' : 'normal', textDecorationLine: f.underline ? 'underline' : 'none' }}>{run.text}</Text>;
+          })}</Text> : <Text selectable style={[s.text, { fontSize: size, lineHeight: size * 1.5 }]}>{pages[page] || 'No text on this page. It may be a scanned image.'}</Text>}
       </ScrollView>}
       {pages.length > 1 && <View style={s.row}><Pressable disabled={page === 0} style={s.button} onPress={() => setPage(p => p - 1)}><ChevronLeft size={18} color="#30445a" /></Pressable><Text style={s.label}>{page + 1} / {pages.length}</Text><Pressable disabled={page === pages.length - 1} style={s.button} onPress={() => setPage(p => p + 1)}><ChevronRight size={18} color="#30445a" /></Pressable></View>}
       {editing && file?.courseKey && <Pressable style={s.button} onPress={saveCopy}><Text style={s.label}>Share Word copy</Text></Pressable>}

@@ -76,11 +76,13 @@ export type TextRun = { text: string; format: TextFormat };
 export const defaultTextFormat: TextFormat = { font: 'Arial', size: 12, bold: false, italic: false, underline: false, heading: 0 };
 
 export function createFormattedDocument(runs: TextRun[], title: string, format: 'docx' | 'pdf'): AssistantFile {
+  const metadata = bytesToBase64(utf8(JSON.stringify(runs)));
   let bytes: number[];
   if (format === 'docx') {
     const paragraphs: string[] = [];
     let current = '';
-    const flush = () => { paragraphs.push('<w:p>' + current + '</w:p>'); current = ''; };
+    let paragraphHeading = 0;
+    const flush = () => { paragraphs.push('<w:p>' + (paragraphHeading ? '<w:pPr><w:pStyle w:val="Heading' + paragraphHeading + '"/></w:pPr>' : '') + current + '</w:p>'); current = ''; paragraphHeading = 0; };
     for (const run of runs) {
       const f = run.format;
       const properties = '<w:rPr><w:rFonts w:ascii="' + xml(f.font) + '" w:hAnsi="' + xml(f.font) + '"/>' +
@@ -89,11 +91,13 @@ export function createFormattedDocument(runs: TextRun[], title: string, format: 
       const lines = run.text.split('\n');
       lines.forEach((line, i) => {
         if (i) flush();
+        if (!current && f.heading) paragraphHeading = f.heading;
         if (line) current += '<w:r>' + properties + '<w:t xml:space="preserve">' + xml(line) + '</w:t></w:r>';
       });
     }
     flush();
     bytes = zip([
+      ['cohort-format.json', JSON.stringify(runs)],
       ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
       ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
       ['word/document.xml', '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + paragraphs.join('') + '<w:sectPr/></w:body></w:document>'],
@@ -131,6 +135,7 @@ export function createFormattedDocument(runs: TextRun[], title: string, format: 
     objects[2] = '<< /Type /Pages /Count ' + ids.length + ' /Kids [' + ids.map(id => id + ' 0 R').join(' ') + '] >>';
     let out = '%PDF-1.4\n'; const offsets: number[] = [];
     for (let i = 1; i < objects.length; i++) { offsets.push(out.length); out += i + ' 0 obj\n' + objects[i] + '\nendobj\n'; }
+    out += '%COHORT_FORMAT:' + metadata + '\n';
     const xref = out.length;
     out += 'xref\n0 ' + objects.length + '\n0000000000 65535 f \n' + offsets.map(n => String(n).padStart(10, '0') + ' 00000 n \n').join('') + 'trailer\n<< /Size ' + objects.length + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF';
     bytes = utf8(out);
