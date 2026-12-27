@@ -106,6 +106,12 @@ Choose Word or PDF, select a course folder or Hub channel, then confirm sharing.
 
 ## Offline data and sync
 
+### Phase B: revision cards
+
+Open a course in Notes and choose **Revision cards** to create personal question-and-answer cards. Reveal each answer, then choose **Again** to keep it in today's queue or **Remembered** to schedule it for a later day. Repeated successful reviews double the interval up to 30 days. Cards can be deleted from the deck.
+
+Revision cards are included in the student's existing private SQLite snapshot and cloud sync. They are available offline after the app has loaded the account. Cards are personal and are not shared with the class.
+
 Each student's app snapshot is cached in persistent SQLite on the phone. Changes enter a SQLite outbox and sync to that student's Supabase account when a connection is available. The queue retries after network recovery and when the app returns to the foreground. This syncs each student's personal snapshots; shared chat and course notes are stored separately in cohort-scoped Supabase tables and private file storage.
 
 ## ATU DIT morning timetable

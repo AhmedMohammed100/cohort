@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
-import { ArrowUpRight, BookOpen, CircleCheck, FileText, FolderOpen, PenLine, Search, Sparkles, Trash2, Upload } from 'lucide-react-native';
+import { ArrowUpRight, BookOpen, CircleCheck, FileText, FolderOpen, Layers, PenLine, Search, Sparkles, Trash2, Upload } from 'lucide-react-native';
 import { GlassFinish, raisedGlass } from '../components/GlassSurface';
 import { ActionButton } from '../components/ActionButton';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -16,10 +16,10 @@ type Props = {
   cohortId: string; uploadBusy: boolean; notesBusy: boolean; role: Role;
   onUpload: () => void; onOpen: (note: Note) => void; onVerify: (note: Note) => void; onAssistant: (course: string) => void;
   currentUserId: string; onDelete: (note: Note) => void;
-  onCompose: () => void;
+  onCompose: () => void; onRevise: (course: string) => void; revisionCount: number;
 };
 
-export function NotesScreen({ notes, activeCourse, onSetActiveCourse, resourceQuery, onSetResourceQuery, verifiedResourcesOnly, onSetVerifiedResourcesOnly, uploadBusy, notesBusy, role, onUpload, onOpen, onVerify, onAssistant, currentUserId, onDelete, onCompose }: Props) {
+export function NotesScreen({ notes, activeCourse, onSetActiveCourse, resourceQuery, onSetResourceQuery, verifiedResourcesOnly, onSetVerifiedResourcesOnly, uploadBusy, notesBusy, role, onUpload, onOpen, onVerify, onAssistant, currentUserId, onDelete, onCompose, onRevise, revisionCount }: Props) {
   const query = resourceQuery.trim().toLowerCase();
   const visibleCourses = Object.keys(C).filter(course => !query || course.toLowerCase().includes(query) || C[course as keyof typeof C].toLowerCase().includes(query) || notes.some(note => note.course_key === course && (note.title.toLowerCase().includes(query) || note.file_name.toLowerCase().includes(query))));
   if (!activeCourse) return <>
@@ -42,6 +42,7 @@ export function NotesScreen({ notes, activeCourse, onSetActiveCourse, resourceQu
     <View style={[styles.resourceSearch, raisedGlass]}><GlassFinish /><Search size={18} color="#6F7E8D" /><TextInput value={resourceQuery} onChangeText={onSetResourceQuery} placeholder="Search notes in this folder" placeholderTextColor="#8895A3" style={styles.resourceSearchInput} /></View>
     <Pressable accessibilityRole="button" onPress={() => onAssistant(activeCourse)} style={[styles.resourceFilter, raisedGlass]}><GlassFinish /><Sparkles size={16} color={blue} /><Text style={styles.resourceFilterText}>Study assistant</Text></Pressable>
     <Pressable accessibilityRole="button" onPress={onCompose} style={[styles.resourceFilter, raisedGlass]}><GlassFinish /><PenLine size={16} color={blue} /><Text style={styles.resourceFilterText}>Compose document</Text></Pressable>
+    <Pressable accessibilityRole="button" onPress={() => onRevise(activeCourse)} style={[styles.resourceFilter, raisedGlass]}><GlassFinish /><Layers size={16} color={blue} /><Text style={styles.resourceFilterText}>Revision cards · {revisionCount} due</Text></Pressable>
     <Pressable accessibilityRole="button" onPress={() => onSetVerifiedResourcesOnly(value => !value)} style={[styles.resourceFilter, raisedGlass, verifiedResourcesOnly && styles.resourceFilterOn]}><GlassFinish /><CircleCheck size={15} color={verifiedResourcesOnly ? 'white' : blue} /><Text style={[styles.resourceFilterText, verifiedResourcesOnly && { color: 'white' }]}>{verifiedResourcesOnly ? 'Showing reviewed only' : 'Filter reviewed notes'}</Text></Pressable>
     <View style={styles.between}><Text style={styles.sectionTitle}>Course notes</Text><Pressable disabled={uploadBusy} onPress={onUpload} style={[styles.sendButton, raisedGlass]}><GlassFinish /><View style={styles.inlineIconLabel}><Upload size={15} color={blue} /><Text style={styles.resourceFilterText}>{uploadBusy ? 'Uploading…' : 'Upload'}</Text></View></Pressable></View>
     <Text style={[styles.muted, { marginBottom: 12 }]}>PDF, Word, PowerPoint, text, JPG or PNG · up to 20 MB</Text>

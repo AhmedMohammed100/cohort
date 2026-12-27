@@ -10,4 +10,5 @@ export type Member = { user_id: string; display_name: string; role: Role };
 export type CalendarEvent = { id: string; date: string; title: string; detail: string; kind: 'class' | 'assignment' | 'academic' };
 export type AcademicEvent = { id: string; title: string; event_date: string; description: string };
 export type AppNotification = { id: string; title: string; detail: string; target: Tab; createdAt: string };
+export type RevisionCard = { id: string; course: string; question: string; answer: string; due: string; interval: number; reviewedAt?: string };
 export type MonthlyProgress = { held: number; attended: number; attendancePercent: number; completedTasks: number; totalTasks: number };
