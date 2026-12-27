@@ -1,7 +1,7 @@
 export type Tab = 'schedule' | 'attendance' | 'tasks' | 'notes' | 'hub';
 export type Role = 'Student' | 'Course rep' | 'Cohort admin';
 export type Slot = { id: string; day: number; start: string; end: string; course: string; title: string; room: string; lecturer: string; status: 'On time' | 'Venue changed' | 'Cancelled'; lat?: number; lon?: number; radiusM: number };
-export type Assignment = { id: string; course: string; title: string; due: string; format: string; done: boolean };
+export type Assignment = { id: string; course: string; title: string; due: string; format: string; done: boolean; priority?: 'Low' | 'Medium' | 'High' };
 export type Note = { id: string; course_key: string; title: string; file_name: string; storage_path: string; mime_type: string; file_size: number; uploaded_by: string; uploaded_by_name: string; verified: boolean; created_at: string };
 export type Message = { id: string; user_id: string; channel: string; body: string; created_at: string; edited_at?: string | null; reply_to_id?: string | null; cohort_members?: { display_name: string; role: string } | null };
 export type Reaction = { message_id: string; user_id: string; emoji: string };

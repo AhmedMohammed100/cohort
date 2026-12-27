@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { raisedGlass, GlassFinish } from './GlassSurface';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { C } from '../constants';
 import { createFormattedDocument, defaultTextFormat, type TextFormat, type TextRun } from '../lib/assistantDocuments';
@@ -33,7 +34,7 @@ export function DocumentComposer({ visible, userId, course, canAnnounce, onClose
   const [destination, setDestination] = useState<'course' | 'chat'>('course');
   const [target, setTarget] = useState('');
   const key = 'document-draft:' + userId;
-  const inputs = useRef<(TextInput | null)[]>([]);
+  const inputs = useRef<(React.ElementRef<typeof TextInput> | null)[]>([]);
   useEffect(() => {
     if (!visible) return;
     let live = true;
@@ -87,8 +88,8 @@ export function DocumentComposer({ visible, userId, course, canAnnounce, onClose
     ]);
   };
   const button = (label: string, onPress: () => void, selected = false) =>
-    <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={[s.button, selected && s.selected]}>
-      <Text style={[s.label, selected && s.white]}>{label}</Text>
+    <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={[s.button, raisedGlass, selected && s.selected]}>
+      {!selected && <GlassFinish />}<Text style={[s.label, selected && s.white]}>{label}</Text>
     </Pressable>;
   const addParagraph = () => {
     const index = active + 1;
@@ -141,9 +142,9 @@ const s = StyleSheet.create({
   title: { flex: 1, color: '#253444', fontSize: 20, fontWeight: '800' },
   titleInput: { padding: 10, backgroundColor: 'white', borderRadius: 12, color: '#253444', fontSize: 16 },
   button: { minHeight: 36, paddingHorizontal: 10, borderRadius: 10, backgroundColor: 'white', alignItems: 'center', justifyContent: 'center' },
-  selected: { backgroundColor: '#31577D' },
+  selected: { backgroundColor: 'rgba(165,195,227,0.72)', borderColor: '#F5FAFF' },
   label: { color: '#354b63', fontWeight: '700', fontSize: 12 },
-  white: { color: 'white' },
+  white: { color: '#253F5C', fontWeight: '800' },
   hint: { color: '#52677a', fontSize: 12 },
   paper: { flex: 1, minHeight: 80, backgroundColor: 'white', borderRadius: 14 },
   paragraph: { minHeight: 55, padding: 8, textAlignVertical: 'top', borderWidth: 1, borderColor: '#e2e8ef', borderRadius: 8 },
