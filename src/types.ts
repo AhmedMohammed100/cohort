@@ -11,4 +11,5 @@ export type CalendarEvent = { id: string; date: string; title: string; detail: s
 export type AcademicEvent = { id: string; title: string; event_date: string; description: string };
 export type AppNotification = { id: string; title: string; detail: string; target: Tab; createdAt: string };
 export type RevisionCard = { id: string; course: string; question: string; answer: string; due: string; interval: number; reviewedAt?: string };
+export type StudySession = { id: string; course: string; completedAt: string; correct: number; total: number };
 export type MonthlyProgress = { held: number; attended: number; attendancePercent: number; completedTasks: number; totalTasks: number };

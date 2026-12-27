@@ -106,6 +106,12 @@ Choose Word or PDF, select a course folder or Hub channel, then confirm sharing.
 
 ## Offline data and sync
 
+### Phase C: practice quizzes
+
+Open a course in Notes and choose **Practice quiz**. Quizzes use up to ten of your personal revision cards, with shuffled answer choices drawn from the deck. Add at least two cards with distinct answers to start. Each question shows feedback after selection, and completed scores appear in Recent results.
+
+Quiz results are saved in the same private SQLite snapshot and cloud sync as revision cards. Quizzes work offline with the cards already on the device. The questions and distractors come from your cards, so check their accuracy before practicing.
+
 ### Phase B: revision cards
 
 Open a course in Notes and choose **Revision cards** to create personal question-and-answer cards. Reveal each answer, then choose **Again** to keep it in today's queue or **Remembered** to schedule it for a later day. Repeated successful reviews double the interval up to 30 days. Cards can be deleted from the deck.
